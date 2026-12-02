@@ -105,6 +105,18 @@ async function seedTestData(
 }
 
 describe("Task 3a-2: Firestore minimal rules (businesses, members, payments, validMovement)", () => {
+  it("limits profile changes, protects the last admin, and lets admins manage payment methods", async () => {
+    const base = `businesses/${BUSINESS_ID}`;
+    const admin = testEnv.authenticatedContext(ADMIN_UID, {auth_time: Math.floor(Date.now()/1000)}).firestore();
+    const op = testEnv.authenticatedContext(OPERATOR_UID, {auth_time: Math.floor(Date.now()/1000)}).firestore();
+    await assertSucceeds(updateDoc(doc(op, base + "/members/" + OPERATOR_UID), {name:"Camilo"}));
+    await assertFails(updateDoc(doc(op, base + "/members/" + ADMIN_UID), {name:"Otro"}));
+    const retirement = {active:false, deleting:true, name:"Cuenta eliminada", email:"", successor:OPERATOR_UID};
+    await assertFails(updateDoc(doc(admin, base + "/members/" + ADMIN_UID), retirement));
+    await assertSucceeds(setDoc(doc(admin, base + "/paymentMethods/test"), {name:"Transferencia", active:true}));
+    await assertSucceeds(updateDoc(doc(admin, base + "/paymentMethods/test"), {active:false}));
+    await assertSucceeds(updateDoc(doc(op, base + "/members/" + OPERATOR_UID), retirement));
+  });
   before(async () => {
     const rulesPath = resolve(process.cwd(), "..", "firestore.rules");
     const rules = readFileSync(rulesPath, "utf8");

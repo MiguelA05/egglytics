@@ -67,12 +67,28 @@ service cloud.firestore {
 
       match /members/{uid} {
         allow read: if isActive(b);
-        allow write: if false;
+        allow get: if request.auth != null && request.auth.uid == uid && resource.data.get('deleting', false);
+        function otherAdmin(other) {
+          let successor = getAfter(/databases/$(database)/documents/businesses/$(b)/members/$(other)).data;
+          return other != uid && successor.active == true && successor.role == 'admin';
+        }
+        allow update: if isActive(b) && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','email'])
+            && request.resource.data.name is string && request.resource.data.name.size() > 0
+            && (request.resource.data.email == resource.data.email || request.resource.data.email == request.auth.token.email);
+        allow update: if isActive(b) && request.auth.uid == uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','deleting','successor','email','name'])
+            && request.resource.data.active == false && request.resource.data.deleting == true
+            && request.resource.data.name == 'Cuenta eliminada' && request.resource.data.email == ''
+            && request.time.toMillis() <= (request.auth.token.auth_time + 300) * 1000
+            && (resource.data.role != 'admin' || otherAdmin(request.resource.data.successor));
       }
 
       match /paymentMethods/{id} {
         allow read: if isActive(b);
-        allow write: if false;
+        allow create, update: if isAdmin(b) && request.resource.data.keys().hasOnly(['name','active'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80 && request.resource.data.active is bool;
       }
 
       match /expenseCategories/{id} {

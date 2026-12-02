@@ -25,6 +25,7 @@ import java.time.LocalDate
 import javax.inject.Inject
 
 enum class AppDestination {
+    PROFILE, SETTINGS,
     HOME,
     HARVESTS,
     SALES,
@@ -70,6 +71,16 @@ class SessionViewModel @Inject constructor(
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
     private var pricesJob: Job? = null
+    private var settingsReturn = AppDestination.HOME
+
+    fun leaveSettings() { navigateTo(settingsReturn) }
+
+    fun updateProfileName(name: String) {
+        _uiState.update { state ->
+            val session = state.sessionState as? SessionState.Authenticated ?: return@update state
+            state.copy(sessionState = session.copy(member = session.member.copy(name = name)))
+        }
+    }
 
     init {
         restoreSession()
@@ -84,6 +95,11 @@ class SessionViewModel @Inject constructor(
     }
 
     fun navigateTo(destination: AppDestination) {
+        if (destination == AppDestination.SETTINGS) {
+            val session = _uiState.value.sessionState as? SessionState.Authenticated ?: return
+            if (session.member.role != MemberRole.ADMIN) return
+            settingsReturn = _uiState.value.destination
+        }
         if (_uiState.value.sessionState is SessionState.Authenticated) {
             _uiState.update { it.copy(destination = destination) }
         }

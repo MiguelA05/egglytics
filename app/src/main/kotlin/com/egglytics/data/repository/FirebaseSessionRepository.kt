@@ -45,11 +45,21 @@ class FirebaseSessionRepository @Inject constructor(
                 .await()
 
             val member = memberSnap.toMemberOrNull()
+            if (memberSnap.getBoolean("deleting") == true) {
+                val completed = runCatching { user.delete().await() }.isSuccess
+                auth.signOut()
+                return SessionState.Rejected(RejectionReason.INACTIVE_MEMBER, if (completed) "Cuenta eliminada."
+                    else "Inicia sesión de nuevo para completar la eliminación solicitada.")
+            }
             if (member == null || !member.active) {
                 auth.signOut()
                 return validateMemberAndBusiness(user.uid, user.email, member, null)
             }
 
+            // A verified email change becomes authoritative when Auth restores the new login.
+            user.email?.takeIf { user.isEmailVerified && it != member.email }?.let { email ->
+                memberSnap.reference.update("email", email)
+            }
             val businessSnap = firestore
                 .collection("businesses")
                 .document(businessId)

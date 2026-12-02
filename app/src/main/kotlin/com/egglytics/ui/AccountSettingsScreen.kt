@@ -1,0 +1,166 @@
+package com.egglytics.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.egglytics.data.repository.*
+import com.egglytics.domain.model.MemberRole
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+@HiltViewModel
+class AccountSettingsViewModel @Inject constructor(val repository: AccountSettingsRepository, val methods: PaymentMethodRepository) : ViewModel()
+
+@Composable
+private fun SettingsPage(title: String, session: SessionState.Authenticated, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Scaffold { insets ->
+        Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
+            ModuleHeader(title, session.business.name, back)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        }
+    }
+}
+
+private enum class ProfileAction(val label: String) {
+    NAME("Editar nombre"), EMAIL("Cambiar correo"), PASSWORD("Cambiar contraseña"), DELETE("Eliminar mi cuenta")
+}
+
+@Composable
+internal fun ProfileRoute(session: SessionState.Authenticated, back: () -> Unit, renamed: (String) -> Unit,
+    deleted: () -> Unit, vm: AccountSettingsViewModel = viewModel()) {
+    var action by rememberSaveable { mutableStateOf<ProfileAction?>(null) }
+    var notice by rememberSaveable { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    SettingsPage("Mi perfil", session, back) {
+        SectionPanel("Información personal") {
+            Text(session.member.name, style = MaterialTheme.typography.titleLarge)
+            Text(session.email.orEmpty())
+            Text(if (session.member.role == MemberRole.ADMIN) "Administración" else "Operación")
+            TextButton(onClick = { action = ProfileAction.NAME }) { Text("Editar nombre") }
+        }
+        SectionPanel("Acceso y seguridad") {
+            TextButton(onClick = { action = ProfileAction.EMAIL }) { Text("Cambiar correo") }
+            TextButton(onClick = { action = ProfileAction.PASSWORD }) { Text("Cambiar contraseña") }
+        }
+        TextButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                try { vm.repository.checkDeletion(); action = ProfileAction.DELETE }
+                catch (e: Exception) { notice = e.localizedMessage.orEmpty() }
+                finally { busy = false }
+            }
+        }) { Text("Eliminar mi cuenta", color = MaterialTheme.colorScheme.error) }
+        if (notice.isNotEmpty()) Text(notice)
+    }
+    action?.let { op ->
+        var value by remember(op) { mutableStateOf(if (op == ProfileAction.NAME) session.member.name else "") }
+        var password by remember(op) { mutableStateOf("") }
+        var confirmation by remember(op) { mutableStateOf("") }
+        var error by remember(op) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { if (!busy) action = null }, title = { Text(op.label) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (op == ProfileAction.DELETE) Text("Perderás el acceso a esta cuenta. Las ventas, recolecciones y cierres del negocio se conservarán.")
+                if (op != ProfileAction.NAME) SecretField("Contraseña actual", password) { password = it }
+                when (op) {
+                    ProfileAction.NAME -> CaptureField("Nombre visible", value, { value = it })
+                    ProfileAction.EMAIL -> CaptureField("Correo nuevo", value, { value = it })
+                    ProfileAction.PASSWORD -> {
+                        SecretField("Nueva contraseña", value) { value = it }
+                        SecretField("Confirmar nueva contraseña", confirmation) { confirmation = it }
+                    }
+                    ProfileAction.DELETE -> Unit
+                }
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        }, dismissButton = { TextButton(enabled = !busy, onClick = { action = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        when (op) {
+                            ProfileAction.NAME -> { vm.repository.name(value); renamed(value.trim()); notice = "Nombre actualizado." }
+                            ProfileAction.EMAIL -> { vm.repository.email(password, value); notice = "Pendiente de verificación. Revisa el correo enviado a ${value.trim()}." }
+                            ProfileAction.PASSWORD -> {
+                                require(value == confirmation && value.isNotBlank()) { "Comprueba que ambas contraseñas coinciden." }
+                                vm.repository.password(password, value); notice = "Contraseña actualizada."
+                            }
+                            ProfileAction.DELETE -> { vm.repository.delete(password); deleted() }
+                        }
+                        action = null
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.localizedMessage ?: "No se pudo completar el cambio." }
+                    finally { busy = false }
+                }
+            }) { Text(if (busy) "Procesando…" else if (op == ProfileAction.DELETE) "Eliminar cuenta" else "Confirmar") } })
+    }
+}
+
+@Composable
+private fun SecretField(label: String, value: String, change: (String) -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(value, change, label = { Text(label) }, singleLine = true, shape = fieldShape,
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = { TextButton(onClick = { visible = !visible }) { Text(if (visible) "Ocultar" else "Ver") } })
+}
+
+@Composable
+internal fun PaymentSettingsRoute(session: SessionState.Authenticated, back: () -> Unit, vm: AccountSettingsViewModel = viewModel()) {
+    if (session.member.role != MemberRole.ADMIN) return
+    var notice by remember { mutableStateOf("") }
+    val flow = remember(session.uid) { vm.methods.observeAllPaymentMethods().catch { notice = "No se pudo cargar el catálogo." } }
+    val methods by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+    var editor by rememberSaveable { mutableStateOf<String?>(null) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var active by rememberSaveable { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    SettingsPage("Configuración", session, back) {
+        SectionPanel("Medios de pago") {
+            if (methods.isEmpty()) Text("Agrega un medio de pago para registrar ventas.")
+            methods.forEach { method ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text(method.name); Text(if (method.active) "Activo" else "Inactivo") }
+                    TextButton(onClick = { editor = method.id; name = method.name; active = method.active; error = "" }) { Text("Editar") }
+                }
+            }
+            Button(onClick = { editor = ""; name = ""; active = true; error = "" }) { Text("Agregar medio de pago") }
+        }
+        if (notice.isNotBlank()) Text(notice)
+    }
+    editor?.let { key ->
+        AlertDialog(onDismissRequest = { if (!saving) editor = null }, title = { Text(if (key.isEmpty()) "Nuevo medio de pago" else "Editar medio de pago") },
+            text = { Column {
+                CaptureField("Nombre", name, { name = it })
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Checkbox(active, { active = it }); Text("Activo") }
+                if (!active && methods.none { it.id != key && it.active }) Text("Sin medios activos, nadie podrá guardar ventas.")
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            } }, dismissButton = { TextButton(enabled = !saving, onClick = { editor = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton(enabled = !saving && name.isNotBlank(), onClick = {
+                saving = true
+                scope.launch {
+                    try { vm.repository.saveMethod(key.ifEmpty { null }, name, active); notice = "Medio guardado."; editor = null }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = e.localizedMessage.orEmpty() }
+                    finally { saving = false }
+                }
+            }) { Text(if (saving) "Guardando…" else "Guardar") } })
+    }
+}

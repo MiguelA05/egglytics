@@ -40,6 +40,7 @@ internal fun SaleRoute(
     saleViewModel: SaleViewModel,
     available: Long?,
     catalog: List<Price>,
+    configurePayments: () -> Unit,
     onBack: () -> Unit,
 ) {
     val saleUi by saleViewModel.uiState.collectAsStateWithLifecycle()
@@ -54,6 +55,7 @@ internal fun SaleRoute(
         currency = session.business.currency,
         activePrices = activePrices,
         available = available,
+        configurePayments = configurePayments.takeIf { session.member.role == com.egglytics.domain.model.MemberRole.ADMIN },
         state = saleUi,
         onBack = onBack,
         onSaleClassificationChange = saleViewModel::onSaleClassificationChange,
@@ -76,6 +78,7 @@ internal fun SaleRoute(
 @Composable
 fun SaleScreen(
     businessName: String,
+    configurePayments: (() -> Unit)?,
     available: Long?,
     currency: String,
     activePrices: Map<EggClassification, ActivePriceResult>,
@@ -190,7 +193,10 @@ fun SaleScreen(
                     }
                     item {
                         SectionPanel("Forma de pago") {
-                            if (state.paymentMethods.isEmpty()) Text("No hay formas de pago activas.", color = egglyticsColors.error)
+                            if (state.paymentMethods.isEmpty()) {
+                                Text("Administración debe activar un medio de pago.", color = egglyticsColors.error)
+                                configurePayments?.let { TextButton(onClick = it) { Text("Configurar medios de pago") } }
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 state.paymentMethods.forEach { option ->
                                     FilterChip(selected = option.id == form.selectedMethodId, enabled = !form.isSubmitting,

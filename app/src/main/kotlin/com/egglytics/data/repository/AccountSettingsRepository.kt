@@ -1,0 +1,80 @@
+package com.egglytics.data.repository
+
+import com.egglytics.BuildConfig
+import com.google.firebase.auth.EmailAuthProvider
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.tasks.await
+import javax.inject.Inject
+
+class AccountSettingsRepository @Inject constructor(
+    private val auth: FirebaseAuth,
+    private val db: FirebaseFirestore,
+    private val receipts: SubmissionReceiptStore,
+) {
+    private val business get() = db.collection("businesses").document(BuildConfig.BUSINESS_ID)
+    private val user get() = requireNotNull(auth.currentUser) { "Inicia sesión de nuevo." }
+    private val members get() = business.collection("members")
+
+    suspend fun name(value: String) {
+        require(value.isNotBlank()) { "Ingresa tu nombre." }
+        members.document(user.uid).update("name", value.trim()).await()
+    }
+
+    private suspend fun authenticate(password: String) {
+        user.reauthenticate(EmailAuthProvider.getCredential(requireNotNull(user.email), password)).await()
+    }
+
+    suspend fun email(password: String, address: String) {
+        authenticate(password)
+        user.verifyBeforeUpdateEmail(address.trim()).await()
+    }
+
+    suspend fun password(current: String, replacement: String) {
+        authenticate(current)
+        user.updatePassword(replacement).await()
+    }
+
+    suspend fun checkDeletion(): String? {
+        val uid = user.uid
+        require(receipts.getReceipts(uid, BuildConfig.BUSINESS_ID).none {
+            it.status == SubmissionSyncStatus.PENDING || it.status == SubmissionSyncStatus.UNCONFIRMED
+        }) { "Confirma las capturas pendientes antes de eliminar tu cuenta." }
+        val own = members.document(uid).get(Source.SERVER).await()
+        if (own.getBoolean("deleting") == true || own.getString("role") != "admin") return null
+        return members.whereEqualTo("role", "admin").get(Source.SERVER).await().documents
+            .firstOrNull { it.id != uid && it.getBoolean("active") == true }?.id
+            ?: error("Hay que asignar otra cuenta administradora activa antes de eliminar la tuya.")
+    }
+
+    suspend fun delete(password: String) {
+        authenticate(password)
+        val successor = checkDeletion()
+        val own = members.document(user.uid)
+        db.waitForPendingWrites().await()
+        db.runTransaction { tx ->
+            if (tx.get(own).getBoolean("deleting") != true) {
+                if (successor != null) require(tx.get(members.document(successor)).getBoolean("active") == true)
+                tx.update(own, mapOf("deleting" to true, "active" to false, "successor" to successor,
+                    "name" to "Cuenta eliminada", "email" to ""))
+            }
+        }.await()
+        user.delete().await()
+    }
+
+    suspend fun saveMethod(id: String?, input: String, active: Boolean) {
+        val name = input.trim()
+        require(name.length in 1..80) { "Ingresa un nombre de hasta 80 caracteres." }
+        val methods = business.collection("paymentMethods")
+        val others = methods.get(Source.SERVER).await().documents
+        require(others.none { it.id != id && it.getString("name")?.trim().equals(name, true) }) { "Ya existe ese medio de pago." }
+        val key = id ?: java.util.UUID.nameUUIDFromBytes(name.lowercase(java.util.Locale.ROOT).toByteArray()).toString()
+        val ref = methods.document(key)
+        db.runTransaction { tx ->
+            val existing = tx.get(ref)
+            require(if (id == null) !existing.exists() else existing.exists()) { "El catálogo cambió. Vuelve a abrir el medio." }
+            tx.set(ref, mapOf("name" to name, "active" to active))
+        }.await()
+    }
+}

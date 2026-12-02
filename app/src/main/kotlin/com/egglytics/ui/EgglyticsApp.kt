@@ -49,10 +49,13 @@ internal fun EgglyticsApp(
         }
 
         is SessionState.Authenticated -> {
-            BackHandler(enabled = sessionUi.destination != AppDestination.HOME, onBack = sessionViewModel::navigateHome)
+            val back = if (sessionUi.destination == AppDestination.SETTINGS) sessionViewModel::leaveSettings else sessionViewModel::navigateHome
+            BackHandler(enabled = sessionUi.destination != AppDestination.HOME, onBack = back)
             LaunchedEffect(session.uid) { sessionViewModel.trackPriceDate() }
             val stock by eggStock.stock.collectAsStateWithLifecycle(EggStockState())
             when (sessionUi.destination) {
+                AppDestination.PROFILE -> ProfileRoute(session, back, sessionViewModel::updateProfileName, sessionViewModel::signOut)
+                AppDestination.SETTINGS -> PaymentSettingsRoute(session, back)
                 AppDestination.HOME -> HomeRoute(
                     session,
                     homeViewModel,
@@ -77,6 +80,7 @@ internal fun EgglyticsApp(
                     saleViewModel,
                     stock.available,
                     sessionUi.catalog,
+                    { sessionViewModel.navigateTo(AppDestination.SETTINGS) },
                     sessionViewModel::navigateHome,
                 )
 

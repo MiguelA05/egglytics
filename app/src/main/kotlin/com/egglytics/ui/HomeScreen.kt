@@ -1,5 +1,9 @@
 package com.egglytics.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -83,12 +87,14 @@ internal fun HomeRoute(
         onRetryReconcile = homeViewModel::retryReconcile,
         onDismissSyncNotice = homeViewModel::dismissSyncNotice,
         onSignOut = onSignOut,
+        navigate = navigateTo,
         onEditPrice = onEditPrice,
     )
 }
 
 @Composable
 fun HomeScreen(
+    navigate: (AppDestination) -> Unit,
     session: SessionState.Authenticated,
     state: SessionUiState,
     homeState: HomeUiState,
@@ -124,6 +130,26 @@ fun HomeScreen(
     val dates = remember { DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-CO")) }
     val summary = homeState.summary
 
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
+    ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
+        ModalDrawerSheet {
+            Column(Modifier.padding(20.dp)) {
+                Text(session.member.name, style = MaterialTheme.typography.titleLarge)
+                Text("${session.business.name} · " + if (session.member.role == MemberRole.ADMIN) "Administración" else "Operación")
+            }
+            NavigationDrawerItem(label = { Text("Mi perfil") }, selected = false, onClick = {
+                scope.launch { drawer.close(); navigate(AppDestination.PROFILE) }
+            })
+            if (session.member.role == MemberRole.ADMIN) NavigationDrawerItem(label = { Text("Configuración") },
+                selected = false, onClick = { scope.launch { drawer.close(); navigate(AppDestination.SETTINGS) } })
+            Spacer(Modifier.weight(1f))
+            HorizontalDivider()
+            NavigationDrawerItem(label = { Text("Cerrar sesión") }, selected = false,
+                onClick = { scope.launch { drawer.close(); confirmSignOut = true } })
+        }
+    }) {
     Scaffold(containerColor = egglyticsColors.background) { insets ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(insets),
@@ -135,7 +161,7 @@ fun HomeScreen(
                     Icon(painterResource(R.drawable.login_egg), null, tint = egglyticsColors.primary)
                     Text("Egglytics", Modifier.weight(1f).padding(start = 6.dp),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { confirmSignOut = true }) { Text("Cerrar sesión") }
+                    IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(painterResource(R.drawable.ic_menu), "Abrir menú") }
                 }
                 Surface(color = egglyticsColors.surface, shape = panelShape) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -254,6 +280,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 
