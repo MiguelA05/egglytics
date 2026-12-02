@@ -42,6 +42,8 @@ class EggStockRepository @Inject constructor(db: FirebaseFirestore, private val 
     fun saveCoop(id: String?, name: String, hens: Long, active: Boolean) =
         (id?.let { coops.document(it) } ?: coops.document()).set(mapOf("name" to name.trim(), "hens" to hens, "active" to active))
 
+    fun deleteCoop(id: String) = coops.document(id).delete()
+
     fun open(date: String, quantity: Long, uid: String) =
         opening.set(mapOf("date" to date, "quantity" to quantity, "createdBy" to uid, "createdAt" to FieldValue.serverTimestamp()))
 

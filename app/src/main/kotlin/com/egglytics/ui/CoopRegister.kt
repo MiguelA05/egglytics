@@ -7,6 +7,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.egglytics.data.repository.*
 import com.egglytics.domain.model.MemberRole
@@ -85,22 +88,64 @@ private fun CoopEditor(coops: List<Coop>, repo: EggStockRepository, feedback: (S
     var hens by rememberSaveable { mutableStateOf("") }
     var active by rememberSaveable { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
-    SectionPanel("Galpones") {
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Coop?>(null) }
+    SectionPanel("Galpones registrados") {
+        if (coops.isEmpty()) Text("Aún no hay galpones registrados.")
         coops.forEach { c ->
-            TextButton(enabled = !saving, onClick = { id = c.id; name = c.name; hens = c.hens.toString(); active = c.active }) {
-                Text("${c.name} · ${c.hens} gallinas" + if (c.active) "" else " · Inactivo")
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(c.name, style = MaterialTheme.typography.titleMedium)
+                    Text("${c.hens} gallinas · " + if (c.active) "Activo" else "Inactivo")
+                    Row {
+                        TextButton(enabled = !saving, onClick = {
+                            id = c.id; name = c.name; hens = c.hens.toString(); active = c.active; editorOpen = true
+                        }) { Text("Editar") }
+                        TextButton(enabled = !saving, onClick = { deleting = c }) {
+                            Text("Borrar", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
             }
         }
+        Button(enabled = !saving, onClick = {
+            id = null; name = ""; hens = ""; active = true; editorOpen = true
+        }) { Text("Nuevo galpón") }
+    }
+    deleting?.let { coop ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text("¿Borrar ${coop.name}?") },
+            text = { Text("Se retirará del registro de galpones. Sus recolecciones anteriores seguirán en el historial.") },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton(onClick = {
+                deleting = null
+                saving = true
+                repo.deleteCoop(coop.id).addOnCompleteListener {
+                    saving = false
+                    feedback(if (it.isSuccessful) "Galpón borrado." else "No se pudo borrar el galpón.")
+                }
+            }) { Text("Borrar galpón", color = MaterialTheme.colorScheme.error) } })
+    }
+    if (editorOpen) AlertDialog(onDismissRequest = { if (!saving) editorOpen = false },
+        title = { Text(if (id == null) "Nuevo galpón" else "Editar galpón") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CaptureField("Nombre del galpón", name, { name = it })
         CaptureField("Cantidad de gallinas", hens, { hens = it }, numeric = true)
-        Row { Checkbox(active, { active = it }); Text("Activo") }
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(active, enabled = !saving,
+            role = Role.Checkbox, onValueChange = { active = it }), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(active, onCheckedChange = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Activo")
+        }
+        } },
+        dismissButton = { TextButton(enabled = !saving, onClick = { editorOpen = false }) { Text("Cancelar") } },
+        confirmButton = {
         Button(enabled = !saving && name.isNotBlank() && (hens.toLongOrNull() ?: -1) >= 0, onClick = {
             saving = true
             repo.saveCoop(id, name, hens.toLong(), active).addOnCompleteListener {
                 saving = false
-                if (it.isSuccessful) { id = null; name = ""; hens = ""; active = true; feedback("Galpón guardado.") }
+                if (it.isSuccessful) { editorOpen = false; feedback("Galpón guardado.") }
                 else feedback("No se pudo guardar el galpón.")
             }
         }) { Text(if (id == null) "Crear galpón" else "Guardar cambios") }
-    }
+    })
 }

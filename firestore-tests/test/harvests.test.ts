@@ -121,6 +121,9 @@ describe("Harvests rules (§8.3, §11.1)", () => {
     }
     await updateDoc(doc(admin, base + "/coops/norte"), { active: false });
     await assertFails(setDoc(doc(operator, base + "/harvests/inactive"), capture));
+    await assertFails(deleteDoc(doc(operator, base + "/coops/norte")));
+    await assertSucceeds(deleteDoc(doc(admin, base + "/coops/norte")));
+    assert.equal((await getDoc(doc(operator, base + "/harvests/new"))).data()?.coopName, "Norte");
   });
   before(async () => {
     const rulesPath = resolve(process.cwd(), "..", "firestore.rules");

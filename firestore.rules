@@ -49,6 +49,7 @@ service cloud.firestore {
 
     match /businesses/{b} {
       match /coops/{id} {
+        allow delete: if isAdmin(b);
         allow read: if isActive(b);
         allow create, update: if isAdmin(b) && request.resource.data.keys().hasOnly(['name','hens','active'])
           && request.resource.data.name is string && request.resource.data.name.size() > 0
