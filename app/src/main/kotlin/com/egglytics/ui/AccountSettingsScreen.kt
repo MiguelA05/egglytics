@@ -8,6 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.painterResource
+import com.egglytics.R
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -24,6 +28,29 @@ import javax.inject.Inject
 
 @HiltViewModel
 class AccountSettingsViewModel @Inject constructor(val repository: AccountSettingsRepository, val methods: PaymentMethodRepository) : ViewModel()
+
+@Composable
+internal fun AccountIdentity(session: SessionState.Authenticated) {
+    Surface(shape = panelShape, color = egglyticsColors.primary, contentColor = egglyticsColors.onPrimary) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(session.business.name, style = MaterialTheme.typography.labelLarge)
+            Text(session.member.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(if (session.member.role == MemberRole.ADMIN) "Administración" else "Operación",
+                style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+internal fun AccountLink(label: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = egglyticsColors.surface, contentColor = egglyticsColors.primary) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Icon(painterResource(R.drawable.ic_account_chevron), contentDescription = null)
+        }
+    }
+}
 
 @Composable
 private fun SettingsPage(title: String, session: SessionState.Authenticated, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
@@ -48,24 +75,27 @@ internal fun ProfileRoute(session: SessionState.Authenticated, back: () -> Unit,
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     SettingsPage("Mi perfil", session, back) {
-        SectionPanel("Información personal") {
-            Text(session.member.name, style = MaterialTheme.typography.titleLarge)
-            Text(session.email.orEmpty())
-            Text(if (session.member.role == MemberRole.ADMIN) "Administración" else "Operación")
-            TextButton(onClick = { action = ProfileAction.NAME }) { Text("Editar nombre") }
-        }
+        AccountIdentity(session)
+        Button(onClick = { action = ProfileAction.NAME }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = panelShape) { Text("Editar nombre") }
         SectionPanel("Acceso y seguridad") {
-            TextButton(onClick = { action = ProfileAction.EMAIL }) { Text("Cambiar correo") }
-            TextButton(onClick = { action = ProfileAction.PASSWORD }) { Text("Cambiar contraseña") }
+            Text("Correo de acceso", style = MaterialTheme.typography.labelLarge, color = egglyticsColors.onSurfaceVariant)
+            Text(session.email.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = egglyticsColors.onSurface)
+            HorizontalDivider()
+            AccountLink("Cambiar correo") { action = ProfileAction.EMAIL }
+            HorizontalDivider()
+            AccountLink("Cambiar contraseña") { action = ProfileAction.PASSWORD }
         }
-        TextButton(enabled = !busy, onClick = {
+        OutlinedButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = panelShape,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            enabled = !busy, onClick = {
             busy = true
             scope.launch {
                 try { vm.repository.checkDeletion(); action = ProfileAction.DELETE }
                 catch (e: Exception) { notice = e.localizedMessage.orEmpty() }
                 finally { busy = false }
             }
-        }) { Text("Eliminar mi cuenta", color = MaterialTheme.colorScheme.error) }
+        }) { Text("Eliminar mi cuenta") }
         if (notice.isNotEmpty()) Text(notice)
     }
     action?.let { op ->

@@ -1,5 +1,8 @@
 package com.egglytics.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -134,20 +137,22 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
     ModalNavigationDrawer(drawerState = drawer, gesturesEnabled = drawer.isOpen, drawerContent = {
-        ModalDrawerSheet {
-            Column(Modifier.padding(20.dp)) {
-                Text(session.member.name, style = MaterialTheme.typography.titleLarge)
-                Text("${session.business.name} · " + if (session.member.role == MemberRole.ADMIN) "Administración" else "Operación")
+        ModalDrawerSheet(drawerContainerColor = egglyticsColors.background) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                AccountIdentity(session)
+                Surface(shape = panelShape, color = egglyticsColors.surface) {
+                    Column {
+                        AccountLink("Mi perfil") { scope.launch { drawer.close(); navigate(AppDestination.PROFILE) } }
+                        if (session.member.role == MemberRole.ADMIN) {
+                            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                            AccountLink("Configuración") { scope.launch { drawer.close(); navigate(AppDestination.SETTINGS) } }
+                        }
+                    }
+                }
             }
-            NavigationDrawerItem(label = { Text("Mi perfil") }, selected = false, onClick = {
-                scope.launch { drawer.close(); navigate(AppDestination.PROFILE) }
-            })
-            if (session.member.role == MemberRole.ADMIN) NavigationDrawerItem(label = { Text("Configuración") },
-                selected = false, onClick = { scope.launch { drawer.close(); navigate(AppDestination.SETTINGS) } })
-            Spacer(Modifier.weight(1f))
-            HorizontalDivider()
-            NavigationDrawerItem(label = { Text("Cerrar sesión") }, selected = false,
-                onClick = { scope.launch { drawer.close(); confirmSignOut = true } })
+            OutlinedButton(onClick = { scope.launch { drawer.close(); confirmSignOut = true } },
+                modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 48.dp), shape = panelShape) { Text("Cerrar sesión") }
         }
     }) {
     Scaffold(containerColor = egglyticsColors.background) { insets ->
