@@ -105,6 +105,21 @@ fun HomeScreen(
     onSignOut: () -> Unit,
 ) {
     val currency = session.business.currency
+    var confirmSignOut by rememberSaveable(session.uid) { mutableStateOf(false) }
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("¿Cerrar sesión?") },
+            text = { Text("Para volver a entrar a ${session.business.name} en este dispositivo tendrás que iniciar sesión.") },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancelar") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmSignOut = false
+                    onSignOut()
+                }) { Text("Cerrar sesión") }
+            },
+        )
+    }
     val numbers = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("es-CO")) }
     val dates = remember { DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-CO")) }
     val summary = homeState.summary
@@ -120,7 +135,7 @@ fun HomeScreen(
                     Icon(painterResource(R.drawable.login_egg), null, tint = egglyticsColors.primary)
                     Text("Egglytics", Modifier.weight(1f).padding(start = 6.dp),
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onSignOut) { Text("Salir") }
+                    TextButton(onClick = { confirmSignOut = true }) { Text("Cerrar sesión") }
                 }
                 Surface(color = egglyticsColors.surface, shape = panelShape) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
