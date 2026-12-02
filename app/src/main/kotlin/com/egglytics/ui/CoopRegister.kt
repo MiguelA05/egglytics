@@ -14,10 +14,9 @@ import com.egglytics.domain.model.OperationalDate
 
 @Composable
 internal fun CoopRegister(session: SessionState.Authenticated, stock: EggStockState, repo: EggStockRepository,
-    history: HarvestUiState, changeDate: (String) -> Unit) {
+    history: HarvestUiState, changeDate: (String) -> Unit, manage: Boolean) {
     val date = history.form.harvestDateInput
     val admin = session.member.role == MemberRole.ADMIN
-    var manage by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val amounts = remember { mutableStateMapOf<String, String>() }
@@ -29,11 +28,8 @@ internal fun CoopRegister(session: SessionState.Authenticated, stock: EggStockSt
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         CalendarField("Fecha operativa", date, changeDate, enabled = !busy)
-        if (admin) OutlinedButton(onClick = { manage = !manage }, enabled = !busy) {
-            Text(if (manage) "Volver al registro" else "Galpones y apertura")
-        }
         stock.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (manage) {
+        if (manage && admin) {
             CoopEditor(stock.coops, repo) { message = it }
             if (stock.ready && stock.opening == null) SectionPanel("Apertura de huevos") {
                 Text("Disponible antes del primer movimiento del $date. Los días anteriores quedan fuera del saldo.")

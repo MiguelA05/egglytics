@@ -43,7 +43,7 @@ internal fun HarvestRoute(
         businessName = session.business.name,
         state = harvestUi,
         onBack = onBack,
-        register = { CoopRegister(session, stock, repository, harvestUi, harvestViewModel::onHarvestDateChange) },
+        register = { manage -> CoopRegister(session, stock, repository, harvestUi, harvestViewModel::onHarvestDateChange, manage) },
         onVoidHarvest = { item, reason ->
             harvestViewModel.voidHarvest(session, item, reason)
         },
@@ -55,12 +55,14 @@ fun HarvestScreen(
     businessName: String,
     state: HarvestUiState,
     onBack: () -> Unit,
-    register: @Composable () -> Unit,
+    register: @Composable (Boolean) -> Unit,
     onVoidHarvest: (ObservedHarvest, String) -> Unit,
 ) {
     var harvestToVoid by remember { mutableStateOf<ObservedHarvest?>(null) }
 
-    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var page by rememberSaveable { mutableStateOf("Registro") }
+    val pages = if (state.canVoid) listOf("Registro", "Galpones y apertura", "Historial") else listOf("Registro", "Historial")
+    val selected = page.takeIf { it in pages } ?: "Registro"
     val target = harvestToVoid
     if (target != null) {
         VoidReasonDialog(
@@ -76,11 +78,13 @@ fun HarvestScreen(
     Scaffold(containerColor = egglyticsColors.background) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             ModuleHeader("Recolección", businessName, onBack)
-            TabRow(selectedTabIndex = if (showHistory) 1 else 0, containerColor = egglyticsColors.background) {
-                Tab(selected = !showHistory, onClick = { showHistory = false }, text = { Text("Registro") })
-                Tab(selected = showHistory, onClick = { showHistory = true }, text = { Text("Historial (${state.harvests.size})") })
+            TabRow(selectedTabIndex = pages.indexOf(selected), containerColor = egglyticsColors.background) {
+                pages.forEach { tab ->
+                    Tab(selected = selected == tab, onClick = { page = tab },
+                        text = { Text(if (tab == "Historial") "Historial (${state.harvests.size})" else tab) })
+                }
             }
-            if (showHistory) {
+            if (selected == "Historial") {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     state.harvestsError?.let { item { Text(it, color = egglyticsColors.error) } }
                     if (state.harvests.isEmpty() && state.harvestsError == null) {
@@ -90,7 +94,7 @@ fun HarvestScreen(
                                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Icon(painterResource(R.drawable.login_egg), null, tint = egglyticsColors.primary)
                                     Text("Sin recolecciones registradas", style = MaterialTheme.typography.titleMedium)
-                                    Button(onClick = { showHistory = false }) { Text("Registrar primera recolección") }
+                                    Button(onClick = { page = "Registro" }) { Text("Registrar primera recolección") }
                                 }
                             }
                         }
@@ -102,7 +106,7 @@ fun HarvestScreen(
                     }
                 }
             } else {
-                register()
+                register(selected == "Galpones y apertura")
             }
         }
     }
