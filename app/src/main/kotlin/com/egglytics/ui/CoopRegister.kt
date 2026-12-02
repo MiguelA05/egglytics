@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.egglytics.data.repository.*
 import com.egglytics.domain.model.MemberRole
@@ -47,18 +48,35 @@ internal fun CoopRegister(session: SessionState.Authenticated, stock: EggStockSt
             }
         } else {
             val day = history.harvests.filter { it.harvest.fechaOperativa.toString() == date && it.harvest.id !in history.reversedHarvestReasons }
-            Text("Recolectados en la jornada: " + day.sumOf { it.harvest.usableEggs + it.harvest.discarded })
+            Surface(shape = panelShape, color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("Recolectados en la jornada", style = MaterialTheme.typography.titleSmall)
+                    val collected = day.sumOf { it.harvest.usableEggs + it.harvest.discarded }
+                    Text(if (history.harvestsError != null) "Dato no disponible" else if (collected == 1L) "1 huevo" else "$collected huevos",
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                }
+            }
             if (stock.ready && active.isEmpty()) Text("Administración debe registrar un galpón para comenzar.")
             active.forEach { coop ->
-                SectionPanel(coop.name) {
-                    Text("${coop.hens} gallinas")
+                Surface(shape = panelShape, color = MaterialTheme.colorScheme.surface) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(coop.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary)
+                    Text("${coop.hens} gallinas", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     CaptureField("Total recolectado", amounts[coop.id].orEmpty(), { amounts[coop.id] = it }, numeric = true)
                     CaptureField("Descartados (opcional)", losses[coop.id].orEmpty(), { losses[coop.id] = it }, numeric = true)
+                    }
                 }
             }
             CaptureField("Nota (opcional)", note, { note = it })
-            Text("Total de la ronda: $total huevos")
-            Button(enabled = !busy && active.isNotEmpty(), onClick = {
+            SectionPanel("Total de esta ronda", tint = MaterialTheme.colorScheme.secondaryContainer) {
+                Text(if (total == java.math.BigInteger.ONE) "1 huevo" else "$total huevos",
+                    style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            Button(enabled = !busy && active.isNotEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = panelShape, onClick = {
                 val rows = runCatching {
                     require(OperationalDate.parse(date) >= session.business.startDate) { "Fecha anterior al inicio del negocio." }
                     active.mapNotNull { coop ->
