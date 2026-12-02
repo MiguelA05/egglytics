@@ -115,6 +115,9 @@ describe("Task 3a-2: Firestore minimal rules (businesses, members, payments, val
     await assertFails(updateDoc(doc(admin, base + "/members/" + ADMIN_UID), retirement));
     await assertSucceeds(setDoc(doc(admin, base + "/paymentMethods/test"), {name:"Transferencia", active:true}));
     await assertSucceeds(updateDoc(doc(admin, base + "/paymentMethods/test"), {active:false}));
+    await assertFails(updateDoc(doc(op, base + "/paymentMethods/test"), {deleted:true}));
+    await assertFails(updateDoc(doc(admin, base + "/paymentMethods/test"), {deleted:true, active:true}));
+    await assertSucceeds(updateDoc(doc(admin, base + "/paymentMethods/test"), {deleted:true}));
     await assertSucceeds(updateDoc(doc(op, base + "/members/" + OPERATOR_UID), retirement));
   });
   before(async () => {

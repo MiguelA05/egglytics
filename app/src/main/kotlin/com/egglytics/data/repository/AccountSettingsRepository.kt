@@ -68,13 +68,22 @@ class AccountSettingsRepository @Inject constructor(
         require(name.length in 1..80) { "Ingresa un nombre de hasta 80 caracteres." }
         val methods = business.collection("paymentMethods")
         val others = methods.get(Source.SERVER).await().documents
-        require(others.none { it.id != id && it.getString("name")?.trim().equals(name, true) }) { "Ya existe ese medio de pago." }
+        require(others.none { it.id != id && it.getBoolean("deleted") != true && it.getString("name")?.trim().equals(name, true) }) { "Ya existe ese medio de pago." }
         val key = id ?: java.util.UUID.nameUUIDFromBytes(name.lowercase(java.util.Locale.ROOT).toByteArray()).toString()
-        val ref = methods.document(key)
+        val archived = others.firstOrNull { it.getBoolean("deleted") == true && it.getString("name")?.trim().equals(name, true) }
+        val ref = if (id == null && archived != null) archived.reference else methods.document(key)
         db.runTransaction { tx ->
             val existing = tx.get(ref)
-            require(if (id == null) !existing.exists() else existing.exists()) { "El catálogo cambió. Vuelve a abrir el medio." }
+            val canSave = if (id == null) {
+                !existing.exists() || (existing.getBoolean("deleted") == true && existing.getString("name").equals(name, true))
+            } else existing.exists() && existing.getBoolean("deleted") != true
+            require(canSave) { "El catálogo cambió. Vuelve a abrir el medio." }
             tx.set(ref, mapOf("name" to name, "active" to active))
         }.await()
+    }
+
+    suspend fun deleteMethod(id: String) {
+        business.collection("paymentMethods").document(id)
+            .update(mapOf("active" to false, "deleted" to true)).await()
     }
 }

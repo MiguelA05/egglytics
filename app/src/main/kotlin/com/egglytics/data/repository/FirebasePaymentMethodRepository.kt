@@ -65,5 +65,6 @@ private fun DocumentSnapshot.toPaymentMethodOrNull(): PaymentMethod? {
         id = id,
         name = name,
         active = active,
+        deleted = getBoolean("deleted") == true,
     )
 }

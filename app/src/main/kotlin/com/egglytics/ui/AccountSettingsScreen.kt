@@ -155,7 +155,9 @@ internal fun PaymentSettingsRoute(session: SessionState.Authenticated, back: () 
     if (session.member.role != MemberRole.ADMIN) return
     var notice by remember { mutableStateOf("") }
     val flow = remember(session.uid) { vm.methods.observeAllPaymentMethods().catch { notice = "No se pudo cargar el catálogo." } }
-    val methods by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val catalog by flow.collectAsStateWithLifecycle(initialValue = null)
+    val methods = catalog.orEmpty().filterNot { it.deleted }
+    var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by rememberSaveable { mutableStateOf<String?>(null) }
     var name by rememberSaveable { mutableStateOf("") }
     var active by rememberSaveable { mutableStateOf(true) }
@@ -164,16 +166,55 @@ internal fun PaymentSettingsRoute(session: SessionState.Authenticated, back: () 
     val scope = rememberCoroutineScope()
     SettingsPage("Configuración", session, back) {
         SectionPanel("Medios de pago") {
-            if (methods.isEmpty()) Text("Agrega un medio de pago para registrar ventas.")
+            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = panelShape,
+                onClick = { editor = ""; name = ""; active = true; error = "" }) { Text("Agregar medio de pago") }
+            if (catalog == null && notice.isBlank()) Text("Cargando medios de pago…")
+            if (catalog != null && methods.isEmpty()) Text("Agrega un medio de pago para registrar ventas.")
             methods.forEach { method ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text(method.name); Text(if (method.active) "Activo" else "Inactivo") }
-                    TextButton(onClick = { editor = method.id; name = method.name; active = method.active; error = "" }) { Text("Editar") }
+                OutlinedCard(modifier = Modifier.fillMaxWidth(), shape = panelShape,
+                    colors = CardDefaults.outlinedCardColors(containerColor = egglyticsColors.surface)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(method.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                            color = egglyticsColors.onSurface)
+                        val colors = MaterialTheme.colorScheme
+                        Surface(shape = MaterialTheme.shapes.small,
+                            color = if (method.active) colors.primaryContainer else colors.surfaceVariant,
+                            contentColor = if (method.active) colors.onPrimaryContainer else colors.onSurfaceVariant) {
+                            Text(if (method.active) "Activo" else "Inactivo", Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { editor = method.id; name = method.name; active = method.active; error = "" }) { Text("Editar") }
+                            TextButton(onClick = { deleting = method.id; error = "" }) { Text("Eliminar", color = colors.error) }
+                        }
+                    }
                 }
             }
-            Button(onClick = { editor = ""; name = ""; active = true; error = "" }) { Text("Agregar medio de pago") }
         }
         if (notice.isNotBlank()) Text(notice)
+    }
+    catalog.orEmpty().find { it.id == deleting }?.let { method ->
+        AlertDialog(onDismissRequest = { if (!saving) deleting = null },
+            title = { Text("¿Eliminar ${method.name}?") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Se retirará del catálogo. Los movimientos registrados conservarán este medio de pago.")
+                if (method.active && methods.none { it.id != method.id && it.active })
+                    Text("Es el último medio activo. Agrega otro para seguir registrando ventas.")
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { deleting = null }) { Text("Cancelar") } },
+            confirmButton = { TextButton(enabled = !saving, onClick = {
+                saving = true
+                scope.launch {
+                    try {
+                        vm.repository.deleteMethod(method.id)
+                        notice = "Medio de pago eliminado."
+                        deleting = null
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { error = "No se pudo eliminar el medio de pago. Intenta de nuevo." }
+                    finally { saving = false }
+                }
+            }) { Text(if (saving) "Eliminando…" else "Eliminar", color = MaterialTheme.colorScheme.error) } })
     }
     editor?.let { key ->
         AlertDialog(onDismissRequest = { if (!saving) editor = null }, title = { Text(if (key.isEmpty()) "Nuevo medio de pago" else "Editar medio de pago") },
