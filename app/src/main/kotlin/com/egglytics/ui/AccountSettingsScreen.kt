@@ -27,7 +27,11 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class AccountSettingsViewModel @Inject constructor(val repository: AccountSettingsRepository, val methods: PaymentMethodRepository) : ViewModel()
+class AccountSettingsViewModel @Inject constructor(
+    val repository: AccountSettingsRepository,
+    val methods: PaymentMethodRepository,
+    val categories: ExpenseCategoryRepository,
+) : ViewModel()
 
 @Composable
 internal fun AccountIdentity(session: SessionState.Authenticated) {
@@ -165,6 +169,7 @@ internal fun PaymentSettingsRoute(session: SessionState.Authenticated, back: () 
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     SettingsPage("Configuración", session, back) {
+        ExpenseCategorySettings(session.uid, vm)
         SectionPanel("Medios de pago") {
             Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = panelShape,
                 onClick = { editor = ""; name = ""; active = true; error = "" }) { Text("Agregar medio de pago") }
@@ -234,4 +239,52 @@ internal fun PaymentSettingsRoute(session: SessionState.Authenticated, back: () 
                 }
             }) { Text(if (saving) "Guardando…" else "Guardar") } })
     }
+}
+
+@Composable
+private fun ExpenseCategorySettings(uid: String, vm: AccountSettingsViewModel) {
+    var loadError by remember(uid) { mutableStateOf(false) }
+    val flow = remember(uid) { vm.categories.observeActiveCategories().catch { loadError = true } }
+    val categories by flow.collectAsStateWithLifecycle(initialValue = null)
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    SectionPanel("Categorías de gasto") {
+        Button(onClick = { name = ""; error = ""; editing = true },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = panelShape) {
+            Text("Agregar categoría")
+        }
+        when {
+            loadError -> Text("No se pudieron cargar las categorías.", color = MaterialTheme.colorScheme.error)
+            categories == null -> Text("Cargando categorías…")
+            categories.orEmpty().isEmpty() -> Text("Agrega una categoría para registrar gastos.")
+        }
+        categories.orEmpty().forEach { category ->
+            OutlinedCard(modifier = Modifier.fillMaxWidth(), shape = panelShape,
+                colors = CardDefaults.outlinedCardColors(containerColor = egglyticsColors.surface)) {
+                Text(category.name, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, color = egglyticsColors.onSurface)
+            }
+        }
+    }
+    if (editing) AlertDialog(onDismissRequest = { if (!saving) editing = false },
+        title = { Text("Nueva categoría de gasto") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CaptureField("Nombre", name, { name = it })
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        } },
+        dismissButton = { TextButton(enabled = !saving, onClick = { editing = false }) { Text("Cancelar") } },
+        confirmButton = { TextButton(enabled = !saving && name.isNotBlank(), onClick = {
+            saving = true
+            scope.launch {
+                try {
+                    vm.repository.addExpenseCategory(name)
+                    editing = false
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { error = e.localizedMessage ?: "No se pudo guardar la categoría." }
+                finally { saving = false }
+            }
+        }) { Text(if (saving) "Guardando…" else "Guardar") } })
 }

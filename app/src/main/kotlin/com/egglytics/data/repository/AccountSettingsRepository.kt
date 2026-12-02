@@ -86,4 +86,22 @@ class AccountSettingsRepository @Inject constructor(
         business.collection("paymentMethods").document(id)
             .update(mapOf("active" to false, "deleted" to true)).await()
     }
+
+    suspend fun addExpenseCategory(input: String) {
+        val name = input.trim()
+        require(name.length in 1..80) { "Ingresa un nombre de hasta 80 caracteres." }
+        val normalized = name.lowercase(java.util.Locale.ROOT)
+        require(normalized !in setOf("concentrado", "salvado")) { "Registra las compras de alimento en Alimento." }
+        val categories = business.collection("expenseCategories")
+        val existing = categories.get(Source.SERVER).await().documents
+        require(existing.none { it.getString("name")?.trim().equals(name, ignoreCase = true) }) {
+            "Ya existe una categoría con ese nombre."
+        }
+        val key = java.util.UUID.nameUUIDFromBytes(normalized.toByteArray()).toString()
+        val ref = categories.document(key)
+        db.runTransaction { tx ->
+            require(!tx.get(ref).exists()) { "Ya existe una categoría con ese nombre." }
+            tx.set(ref, mapOf("name" to name, "active" to true))
+        }.await()
+    }
 }
