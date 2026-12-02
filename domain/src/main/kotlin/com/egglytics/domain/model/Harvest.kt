@@ -11,9 +11,20 @@ data class Harvest(
     val graded: Map<EggClassification, Long>,
     val discarded: Long,
     val note: String? = null,
+    val coopId: String? = null,
+    val collected: Long? = null,
+    val coopName: String? = null,
 ) {
+    val usableEggs: Long get() = collected?.let { it - discarded } ?: graded.values.sum()
+
     init {
-        validate(graded, discarded)
+        if (collected == null) {
+            require(coopId == null)
+            validate(graded, discarded)
+        } else {
+            require(!coopId.isNullOrBlank() && graded.isEmpty())
+            require(discarded in 0L..collected) { "Los descartados deben estar entre cero y el total recolectado." }
+        }
     }
 
     companion object {

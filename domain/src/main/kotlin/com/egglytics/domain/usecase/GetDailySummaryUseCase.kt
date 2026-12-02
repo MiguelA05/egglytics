@@ -46,7 +46,7 @@ class GetDailySummaryUseCase {
         var discardedEggs = 0L
         harvests.forEach { harvest ->
             if (harvest.id !in reversedHarvestIds && harvest.fechaOperativa == operationalDate) {
-                gradedEggs += harvest.graded.values.sum()
+                gradedEggs += harvest.usableEggs
                 discardedEggs += harvest.discarded
             }
         }

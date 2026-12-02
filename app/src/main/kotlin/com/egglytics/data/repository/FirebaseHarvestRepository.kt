@@ -139,7 +139,8 @@ private fun DocumentSnapshot.toHarvestOrNull(): Harvest? {
     val createdBy = getString("createdBy").orEmpty()
     val createdAt = getTimestamp("createdAt")?.toDate()?.toInstant() ?: Instant.EPOCH
 
-    val rawGraded = get("graded") as? Map<*, *> ?: return null
+    val collected = getLong("collected")
+    val rawGraded = get("graded") as? Map<*, *> ?: if (collected != null) emptyMap<String, Long>() else return null
     val graded = buildMap {
         rawGraded.forEach { (k, v) ->
             val key = k as? String ?: return@forEach
@@ -158,6 +159,9 @@ private fun DocumentSnapshot.toHarvestOrNull(): Harvest? {
             createdAt = createdAt,
             createdBy = createdBy,
             graded = graded,
+            collected = collected,
+            coopId = getString("coopId"),
+            coopName = getString("coopName"),
             discarded = discarded,
             note = getString("note"),
         )

@@ -48,6 +48,19 @@ service cloud.firestore {
     }
 
     match /businesses/{b} {
+      match /coops/{id} {
+        allow read: if isActive(b);
+        allow create, update: if isAdmin(b) && request.resource.data.keys().hasOnly(['name','hens','active'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.hens is int && request.resource.data.hens >= 0 && request.resource.data.active is bool;
+      }
+      match /eggStock/opening {
+        allow read: if isActive(b);
+        allow create: if isAdmin(b) && request.resource.data.keys().hasOnly(['date','quantity','createdBy','createdAt'])
+          && validDate(request.resource.data.date) && request.resource.data.date >= businessData(b).startDate
+          && request.resource.data.quantity is int && request.resource.data.quantity >= 0
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time;
+      }
       allow read: if isActive(b);
       allow write: if false;
 
@@ -87,6 +100,13 @@ service cloud.firestore {
       }
 
       match /harvests/{id} {
+        allow create: if validMovement(b)
+          && request.resource.data.keys().hasOnly(['coopId','coopName','collected','discarded','fechaOperativa','createdAt','syncedAt','createdBy','note'])
+          && request.resource.data.coopId is string
+          && get(/databases/$(database)/documents/businesses/$(b)/coops/$(request.resource.data.coopId)).data.active == true
+          && request.resource.data.coopName is string && request.resource.data.collected is int
+          && request.resource.data.discarded is int && request.resource.data.discarded >= 0
+          && request.resource.data.collected >= request.resource.data.discarded;
         function validGradedMap(g) {
           return g is map
             && g.keys().hasOnly(['B', 'A', 'AA', 'AAA', 'JUMBO'])

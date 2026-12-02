@@ -38,6 +38,7 @@ import com.egglytics.ui.components.VoidReasonDialog
 internal fun SaleRoute(
     session: SessionState.Authenticated,
     saleViewModel: SaleViewModel,
+    available: Long?,
     catalog: List<Price>,
     onBack: () -> Unit,
 ) {
@@ -52,6 +53,7 @@ internal fun SaleRoute(
         businessName = session.business.name,
         currency = session.business.currency,
         activePrices = activePrices,
+        available = available,
         state = saleUi,
         onBack = onBack,
         onSaleClassificationChange = saleViewModel::onSaleClassificationChange,
@@ -74,6 +76,7 @@ internal fun SaleRoute(
 @Composable
 fun SaleScreen(
     businessName: String,
+    available: Long?,
     currency: String,
     activePrices: Map<EggClassification, ActivePriceResult>,
     state: SaleUiState,
@@ -208,6 +211,9 @@ fun SaleScreen(
                                 Text("Total a cobrar", style = MaterialTheme.typography.titleMedium)
                                 Text(total?.let { "${numbers.format(it)} $currency" } ?: "—",
                                     style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                                val soldEggs = lines.sumOf { it.eggs.toBigInteger() }
+                                Text("Huevos de esta venta: $soldEggs · Disponibles: ${available ?: "sin saldo"}")
+                                if (available != null && soldEggs > available.toBigInteger()) Text("Esta venta supera las existencias disponibles.", color = egglyticsColors.error)
                                 lines.forEach { line ->
                                     Text("${line.classification} · ${line.buckets} × ${numbers.format(line.unitPrice)} = ${numbers.format(line.subtotal)} $currency")
                                 }

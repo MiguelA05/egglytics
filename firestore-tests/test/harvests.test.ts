@@ -1,5 +1,6 @@
 import { after, before, beforeEach, describe, it } from "node:test";
 import { readFileSync } from "node:fs";
+import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import {
   assertFails,
@@ -10,6 +11,9 @@ import {
 import {
   Timestamp,
   deleteDoc,
+  disableNetwork,
+  enableNetwork,
+  writeBatch,
   doc,
   getDoc,
   serverTimestamp,
@@ -89,6 +93,35 @@ async function seedTestData(): Promise<void> {
 }
 
 describe("Harvests rules (§8.3, §11.1)", () => {
+  it("admin manages coops and opening; operators record physical collections", async () => {
+    const admin = testEnv.authenticatedContext(ADMIN_UID).firestore();
+    const operator = testEnv.authenticatedContext(OPERATOR_UID).firestore();
+    const base = `businesses/${BUSINESS_ID}`;
+    const coop = { name: "Norte", hens: 100, active: true };
+    await assertFails(setDoc(doc(operator, base + "/coops/norte"), coop));
+    await assertSucceeds(setDoc(doc(admin, base + "/coops/norte"), coop));
+    const opening = { date: "2026-11-18", quantity: 50, createdBy: ADMIN_UID, createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(admin, base + "/eggStock/opening"), opening));
+    await assertFails(setDoc(doc(admin, base + "/eggStock/opening"), opening));
+    const { graded, ...movement } = baseHarvest();
+    const capture = { ...movement, coopId: "norte", coopName: "Norte", collected: 72, discarded: 2 };
+    await assertSucceeds(setDoc(doc(operator, base + "/harvests/new"), capture));
+    await assertFails(setDoc(doc(operator, base + "/harvests/bad"), { ...capture, discarded: 73 }));
+    await disableNetwork(operator);
+    const round = writeBatch(operator);
+    for (const id of ["offline1", "offline2"]) {
+      round.set(doc(operator, base + "/harvests/" + id), capture);
+    }
+    const pending = round.commit();
+    assert.equal((await getDoc(doc(admin, base + "/harvests/offline1"))).exists(), false);
+    await enableNetwork(operator);
+    await assertSucceeds(pending);
+    for (const id of ["offline1", "offline2"]) {
+      assert.equal((await getDoc(doc(admin, base + "/harvests/" + id))).data()?.collected, 72);
+    }
+    await updateDoc(doc(admin, base + "/coops/norte"), { active: false });
+    await assertFails(setDoc(doc(operator, base + "/harvests/inactive"), capture));
+  });
   before(async () => {
     const rulesPath = resolve(process.cwd(), "..", "firestore.rules");
     const rules = readFileSync(rulesPath, "utf8");

@@ -34,6 +34,8 @@ import com.egglytics.ui.components.VoidReasonDialog
 internal fun HarvestRoute(
     session: SessionState.Authenticated,
     harvestViewModel: HarvestViewModel,
+    stock: EggStockState,
+    repository: com.egglytics.data.repository.EggStockRepository,
     onBack: () -> Unit,
 ) {
     val harvestUi by harvestViewModel.uiState.collectAsStateWithLifecycle()
@@ -41,11 +43,7 @@ internal fun HarvestRoute(
         businessName = session.business.name,
         state = harvestUi,
         onBack = onBack,
-        onHarvestQtyChange = harvestViewModel::onHarvestQtyChange,
-        onDiscardedChange = harvestViewModel::onDiscardedChange,
-        onHarvestDateChange = harvestViewModel::onHarvestDateChange,
-        onHarvestNoteChange = harvestViewModel::onHarvestNoteChange,
-        onSubmitHarvest = { harvestViewModel.submitHarvest(session) },
+        register = { CoopRegister(session, stock, repository, harvestUi, harvestViewModel::onHarvestDateChange) },
         onVoidHarvest = { item, reason ->
             harvestViewModel.voidHarvest(session, item, reason)
         },
@@ -57,11 +55,7 @@ fun HarvestScreen(
     businessName: String,
     state: HarvestUiState,
     onBack: () -> Unit,
-    onHarvestQtyChange: (EggClassification, String) -> Unit,
-    onDiscardedChange: (String) -> Unit,
-    onHarvestDateChange: (String) -> Unit,
-    onHarvestNoteChange: (String) -> Unit,
-    onSubmitHarvest: () -> Unit,
+    register: @Composable () -> Unit,
     onVoidHarvest: (ObservedHarvest, String) -> Unit,
 ) {
     var harvestToVoid by remember { mutableStateOf<ObservedHarvest?>(null) }
@@ -108,49 +102,7 @@ fun HarvestScreen(
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item {
-                        CalendarField("Fecha operativa", state.form.harvestDateInput, onHarvestDateChange)
-                    }
-                    item {
-                        SectionPanel("Huevos por clasificación") {
-                            EggClassification.entries.forEach { classification ->
-                                QuantityField(classification.name, state.form.harvestInputs[classification].orEmpty()) {
-                                    onHarvestQtyChange(classification, it)
-                                }
-                            }
-                            HorizontalDivider()
-                            val summary = summarizeGradedEggs(state.form.harvestInputs)
-                            Text("Total de aptos", style = MaterialTheme.typography.labelLarge)
-                            val totalLabel = when (val total = summary?.total) {
-                                null -> "Revisa las cantidades"
-                                BigInteger.ONE -> "1 huevo"
-                                else -> "$total huevos"
-                            }
-                            Text(totalLabel,
-                                color = egglyticsColors.primary, style = MaterialTheme.typography.headlineSmall)
-                            if (summary != null) {
-                                Text("Cubetas completas: ${summary.fullBuckets} · Huevos sueltos: ${summary.looseEggs}",
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
-                    item {
-                        SectionPanel("Huevos descartados", tint = egglyticsColors.secondaryContainer) {
-                            QuantityField("Descartados", state.form.discardedInput, onDiscardedChange)
-                        }
-                    }
-                    item {
-                        OutlinedTextField(value = state.form.harvestNoteInput, onValueChange = onHarvestNoteChange,
-                            label = { Text("Nota (opcional)") }, modifier = Modifier.fillMaxWidth(), shape = fieldShape)
-                    }
-                    item {
-                        state.form.harvestError?.let { Text(it, color = egglyticsColors.error) }
-                        Button(onClick = onSubmitHarvest, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = panelShape) {
-                            Text("Guardar recolección")
-                        }
-                    }
-                }
+                register()
             }
         }
     }
@@ -221,7 +173,7 @@ private fun HarvestRowCard(
                 SyncStatusBadge(isPendingWrite = observed.isPendingWrite)
             }
             Text(
-                text = "$summary · Descartados: ${harvest.discarded}",
+                text = (harvest.collected?.let { "${harvest.coopName ?: harvest.coopId} · $it recolectados" } ?: summary) + " · Descartados: ${harvest.discarded}",
                 style = MaterialTheme.typography.bodyMedium,
             )
             if (!harvest.note.isNullOrBlank()) {

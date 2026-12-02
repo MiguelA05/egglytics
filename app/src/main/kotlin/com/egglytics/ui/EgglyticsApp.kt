@@ -11,6 +11,7 @@ import com.egglytics.data.repository.SessionState
 @Composable
 internal fun EgglyticsApp(
     sessionViewModel: SessionViewModel = viewModel(),
+    eggStock: EggStockViewModel = viewModel(),
     homeViewModel: HomeViewModel = viewModel(),
     harvestViewModel: HarvestViewModel = viewModel(),
     saleViewModel: SaleViewModel = viewModel(),
@@ -50,10 +51,12 @@ internal fun EgglyticsApp(
         is SessionState.Authenticated -> {
             BackHandler(enabled = sessionUi.destination != AppDestination.HOME, onBack = sessionViewModel::navigateHome)
             LaunchedEffect(session.uid) { sessionViewModel.trackPriceDate() }
+            val stock by eggStock.stock.collectAsStateWithLifecycle(EggStockState())
             when (sessionUi.destination) {
                 AppDestination.HOME -> HomeRoute(
                     session,
                     homeViewModel,
+                    stock,
                     sessionUi,
                     sessionViewModel::navigateTo,
                     sessionViewModel::signOut,
@@ -65,12 +68,14 @@ internal fun EgglyticsApp(
                 AppDestination.HARVESTS -> HarvestRoute(
                     session,
                     harvestViewModel,
+                    stock, eggStock.repository,
                     sessionViewModel::navigateHome,
                 )
 
                 AppDestination.SALES -> SaleRoute(
                     session,
                     saleViewModel,
+                    stock.available,
                     sessionUi.catalog,
                     sessionViewModel::navigateHome,
                 )

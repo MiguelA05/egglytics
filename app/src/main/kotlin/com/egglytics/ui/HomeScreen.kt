@@ -39,6 +39,7 @@ import com.egglytics.domain.usecase.ActivePriceResult
 internal fun HomeRoute(
     session: SessionState.Authenticated,
     homeViewModel: HomeViewModel,
+    stock: EggStockState,
     sessionUi: SessionUiState,
     navigateTo: (AppDestination) -> Unit,
     onSignOut: () -> Unit,
@@ -72,6 +73,7 @@ internal fun HomeRoute(
         session = session,
         state = sessionUi,
         homeState = homeUi,
+        stock = stock,
         onOpenHarvests = { navigateTo(AppDestination.HARVESTS) },
         onOpenSales = { navigateTo(AppDestination.SALES) },
         onOpenFeed = { navigateTo(AppDestination.FEED) },
@@ -90,6 +92,7 @@ fun HomeScreen(
     session: SessionState.Authenticated,
     state: SessionUiState,
     homeState: HomeUiState,
+    stock: EggStockState,
     onOpenHarvests: () -> Unit,
     onOpenSales: () -> Unit,
     onOpenFeed: () -> Unit,
@@ -158,7 +161,7 @@ fun HomeScreen(
                 Surface(shape = panelShape, color = egglyticsColors.surface) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Metric("Huevos aptos", if (homeState.harvestsIncomplete) "Incompleto" else numbers.format(summary.gradedEggs), Modifier.weight(1f))
+                            Metric("Recolectados hoy", if (homeState.harvestsIncomplete) "Incompleto" else numbers.format(summary.gradedEggs + summary.discardedEggs), Modifier.weight(1f))
                             Metric("Descartados", if (homeState.harvestsIncomplete) "Incompleto" else numbers.format(summary.discardedEggs), Modifier.weight(1f))
                         }
                         HorizontalDivider()
@@ -167,6 +170,11 @@ fun HomeScreen(
                             Metric("Total cobrado", if (homeState.paymentsIncomplete) "Incompleto" else "${numbers.format(summary.totalCollected)} $currency", Modifier.weight(1f))
                         }
                         HorizontalDivider()
+                        Metric("Disponibles para vender", stock.available?.let(numbers::format) ?: (stock.error ?: "Sin apertura confirmada"))
+                        if (stock.soldToday.isNotEmpty()) {
+                            Text("Huevos vendidos hoy: " + stock.soldToday.entries.joinToString(" · ") { "${it.key}: ${it.value}" })
+                        }
+                        if ((stock.available ?: 0) < 0) Text("Saldo negativo: revisa ventas y recolecciones.", color = egglyticsColors.error)
                         Metric("Cubetas por entregar · Acumulado", if (homeState.salesIncomplete) "Incompleto" else numbers.format(summary.pendingDeliveryBuckets))
                         if (homeState.pendingSyncCount > 0) {
                             Text("Movimientos pendientes de sincronización: ${homeState.pendingSyncCount}",
