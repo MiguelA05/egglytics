@@ -138,7 +138,7 @@ fun HomeScreen(
             }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CaptureAction("Registrar recolección", "Huevos por clasificación y descartados",
+                    CaptureAction("Registrar recolección", "Huevos recolectados y descartados por galpón",
                         egglyticsColors.primary, egglyticsColors.onPrimary, onOpenHarvests)
                     CaptureAction("Registrar venta", "Cubetas y cobro por forma de pago",
                         egglyticsColors.secondaryContainer, egglyticsColors.onSurface, onOpenSales)
