@@ -42,6 +42,7 @@ fun buildClosingSummary(
         .filter { it.type == PaymentType.REFUND || it.type == PaymentType.OVERPAYMENT_REFUND }
         .sumOf { it.amount }
     val operatingExpensesTotal = inputs.expenses
+        .filterNot { it.isInvestment }
         .filter { it.id !in revExpenses && it.fechaOperativa == fecha }
         .sumOf { it.amount }
     val feedPurchasesTotal = inputs.feedPurchases
@@ -56,6 +57,8 @@ fun buildClosingSummary(
         "collectionsTotal" to collectionsTotal,
         "refundsTotal" to refundsTotal,
         "operatingExpensesTotal" to operatingExpensesTotal,
+        "investmentOutflows" to inputs.expenses
+            .filter { it.isInvestment && it.id !in revExpenses && it.fechaOperativa == fecha }.sumOf { it.amount },
         "feedPurchasesTotal" to feedPurchasesTotal,
         "withdrawalsTotal" to withdrawalsTotal,
         "countedFeedItemsCount" to feedItems.size.toLong(),

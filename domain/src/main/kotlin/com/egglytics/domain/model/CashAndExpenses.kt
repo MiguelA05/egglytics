@@ -14,6 +14,12 @@ data class Expense(
     val description: String? = null,
     val note: String? = null,
 ) {
+    val isInvestment: Boolean get() = categoryId == INVESTMENT_CATEGORY
+
+    companion object {
+        const val INVESTMENT_CATEGORY = "__investment_purchase"
+    }
+
     init {
         require(categoryId.isNotBlank()) { "La categoría de gasto es obligatoria" }
         require(amount > 0L) { "El monto del gasto debe ser mayor que 0 ($amount)" }

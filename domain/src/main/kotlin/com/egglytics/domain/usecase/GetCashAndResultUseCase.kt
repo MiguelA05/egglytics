@@ -30,9 +30,10 @@ data class CashMethodBalance(
     val expenses: Long,
     val feedPurchases: Long,
     val withdrawals: Long,
+    val investmentOutflows: Long = 0,
 ) {
     val balance: Long
-        get() = baseAmount + collections - refunds - expenses - feedPurchases - withdrawals
+        get() = baseAmount + collections - refunds - expenses - feedPurchases - withdrawals - investmentOutflows
 }
 
 data class ApproximateResultSummary(
@@ -41,6 +42,10 @@ data class ApproximateResultSummary(
     val feedPurchaseOutflows: Long,
     val estimatedFeedCost: Long?,
     val approximateResult: Long?,
+    val collected: Long = 0,
+    val refunded: Long = 0,
+    val withdrawn: Long = 0,
+    val invested: Long = 0,
 )
 
 data class CashAndResultSummary(
@@ -124,13 +129,12 @@ class GetCashAndResultUseCase {
             .asSequence()
             .filter { it.type == PaymentType.REFUND || it.type == PaymentType.OVERPAYMENT_REFUND }
             .sumOf { it.amount }
-        val expenseTotal = inputs.expenses
+        val eligibleExpenses = inputs.expenses
             .asSequence()
             .filter {
                 it.methodId == method.id &&
                     StartingPointResolver.movementEntersBalance(it.fechaOperativa, it.createdAt, startPoint)
             }
-            .sumOf { it.amount }
         val feedTotal = inputs.feedPurchases
             .asSequence()
             .filter {
@@ -153,7 +157,8 @@ class GetCashAndResultUseCase {
             baseSourceLabel = startPoint?.sourceLabel,
             collections = collections,
             refunds = refunds,
-            expenses = expenseTotal,
+            expenses = eligibleExpenses.filterNot { it.isInvestment }.sumOf { it.amount },
+            investmentOutflows = eligibleExpenses.filter { it.isInvestment }.sumOf { it.amount },
             feedPurchases = feedTotal,
             withdrawals = withdrawalTotal,
         )
@@ -163,6 +168,8 @@ class GetCashAndResultUseCase {
         request: CashAndResultRequest,
         inputs: ActiveCashInputs,
     ): ApproximateResultSummary {
+        val periodStart = request.periodStart
+        val periodEnd = request.periodEnd
         val grossSales = inputs.sales
             .asSequence()
             .filter { inPeriod(it.fechaOperativa, request.periodStart, request.periodEnd) }
@@ -174,6 +181,7 @@ class GetCashAndResultUseCase {
         val netSales = grossSales - returnCredits
 
         val operatingExpenses = inputs.expenses
+            .filterNot { it.isInvestment }
             .asSequence()
             .filter { inPeriod(it.fechaOperativa, request.periodStart, request.periodEnd) }
             .sumOf { it.amount }
@@ -190,12 +198,19 @@ class GetCashAndResultUseCase {
         )
         val approximateResult = estimatedFeedCost?.let { netSales - operatingExpenses - it }
 
+        val periodPayments = inputs.payments.filter { inPeriod(it.fechaOperativa, periodStart, periodEnd) }
         return ApproximateResultSummary(
             netSales = netSales,
             operatingExpenses = operatingExpenses,
             feedPurchaseOutflows = feedOutflows,
             estimatedFeedCost = estimatedFeedCost,
             approximateResult = approximateResult,
+            collected = periodPayments.filter { it.type == PaymentType.PAYMENT }.sumOf { it.amount },
+            refunded = periodPayments.filter { it.type != PaymentType.PAYMENT }.sumOf { it.amount },
+            withdrawn = inputs.withdrawals.filter { inPeriod(it.fechaOperativa, periodStart, periodEnd) }
+                .sumOf { it.amount },
+            invested = inputs.expenses.filter { it.isInvestment && inPeriod(it.fechaOperativa, periodStart, periodEnd) }
+                .sumOf { it.amount },
         )
     }
 
