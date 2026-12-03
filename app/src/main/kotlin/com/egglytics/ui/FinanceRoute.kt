@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.activity.compose.LocalActivity
@@ -104,12 +105,14 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
     var catalog by remember { mutableStateOf(InvestmentCatalog(emptyList(),emptyList(),emptyList())) }
     var ready by remember(page, selected, revision) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    var error by remember(page, selected, revision, session.uid) { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val admin = session.member.role == MemberRole.ADMIN
     val generalReport = page == "Resumen general"
-    val loadingReport = generalReport && error.isEmpty() && cash.error == null && cash.periodError == null &&
-        (!ready || cash.summary == null)
+    val loading = error.isEmpty() && if (generalReport) {
+        cash.error == null && cash.periodError == null && (!ready || cash.summary == null)
+    } else !ready
+    val editorState = rememberSaveableStateHolder()
     val repo = vm.repository
     LaunchedEffect(page, selected, revision, session.uid) {
         try {
@@ -146,16 +149,11 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
     Scaffold(containerColor = egglyticsColors.background, contentColor = egglyticsColors.onSurface) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
             ModuleHeader(page, session.business.name, back)
-            // Keep the form composed during a refresh so a failed connection preserves the draft.
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    if (!generalReport && (busy || (!ready && error.isEmpty()))) CircularProgressIndicator()
-                    TextButton(enabled = !busy && !loadingReport, onClick = { error = ""; revision++ }) { Text("Actualizar") }
-                }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (error.isNotEmpty()) Text(error, color = egglyticsColors.error)
                 if (generalReport) {
                     when {
-                        loadingReport -> GeneralReportSkeleton()
+                        loading -> FinanceSkeleton(page)
                         ready -> GeneralReport(headers, cutoff, cash, start, end, catalog.takeIf { admin })
                         error.isEmpty() -> Text(cash.error ?: cash.periodError.orEmpty(), color = egglyticsColors.error)
                     }
@@ -163,12 +161,30 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
                     FinanceMonthField("Mes del cuaderno", month, YearMonth.from(cutoff).minusMonths(1), !busy) {
                         selected = it.toString(); error = ""
                     }
-                    key(selected) {
+                    if (loading) FinanceSkeleton(page)
+                    else if (ready) editorState.SaveableStateProvider("cuaderno/$selected") {
                         NotebookEditor(month, headers.find { it.month == month }, rows, repo, ready && !busy, run, vm,
                             session.uid + "/" + selected)
                     }
                 } else if (admin) {
-                    InvestmentEditor(catalog, cutoff, repo, ready && !busy, run, vm, session.uid + "/investment")
+                    if (loading) FinanceSkeleton(page)
+                    else if (ready) editorState.SaveableStateProvider("inversiones") {
+                        InvestmentEditor(catalog, cutoff, repo, !busy, run, vm, session.uid + "/investment")
+                    }
+                }
+            }
+            Surface(color = egglyticsColors.surface) {
+                Column {
+                    HorizontalDivider()
+                    OutlinedButton(
+                        onClick = { error = ""; revision++ }, enabled = !busy && !loading,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+                        shape = fieldShape,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_refresh), contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Actualizar datos")
+                    }
                 }
             }
         }
