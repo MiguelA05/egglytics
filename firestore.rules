@@ -48,6 +48,97 @@ service cloud.firestore {
     }
 
     match /businesses/{b} {
+      function audited(d) {
+        return d.updatedBy == request.auth.uid && d.updatedAt == request.time;
+      }
+      function shortText(value, max) {
+        return value is string && value.size() > 0 && value.size() <= max;
+      }
+      function monthKey(s) {
+        return s is string && s.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+      }
+      function historyMonth(s) {
+        return monthKey(s) && s + '-31' < businessData(b).startDate;
+      }
+      function historyVersion(m) {
+        let path = /databases/$(database)/documents/businesses/$(b)/notebookMonths/$(m);
+        return exists(path) ? get(path).data.version : 0;
+      }
+      match /notebookMonths/{m} {
+        allow read: if isActive(b);
+        allow create, update: if isAdmin(b) && historyMonth(m) && audited(request.resource.data)
+          && request.resource.data.keys().hasOnly(['updatedAt','updatedBy','version','reviewed','buckets','collected','businessPaid','personalPaid','unknownPaid'])
+          && request.resource.data.version == historyVersion(m) + 1
+          && request.resource.data.reviewed is bool
+          && request.resource.data.buckets is int && request.resource.data.buckets >= 0
+          && request.resource.data.collected is int && request.resource.data.collected >= 0
+          && request.resource.data.businessPaid is int && request.resource.data.businessPaid >= 0
+          && request.resource.data.personalPaid is int && request.resource.data.personalPaid >= 0
+          && request.resource.data.unknownPaid is int && request.resource.data.unknownPaid >= 0;
+        match /reviews/{version} {
+          allow read: if isAdmin(b);
+          allow create: if isAdmin(b) && audited(request.resource.data) && shortText(request.resource.data.reason,240)
+            && request.resource.data.reviewed is bool;
+        }
+      }
+      match /notebookRows/{id} {
+        function openMonth(m) {
+          let path = /databases/$(database)/documents/businesses/$(b)/notebookMonths/$(m);
+          return historyMonth(m) && (!exists(path) || !get(path).data.reviewed)
+            && !getAfter(path).data.reviewed && getAfter(path).data.version == historyVersion(m) + 1;
+        }
+        allow read: if isAdmin(b);
+        allow create: if isAdmin(b) && openMonth(request.resource.data.month) && audited(request.resource.data)
+          && request.resource.data.keys().hasOnly(['month','sale','label','amount','buckets','funding','reference','voidReason','createdBy','createdAt','updatedBy','updatedAt'])
+          && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+          && request.resource.data.voidReason == '' && shortText(request.resource.data.label,120)
+          && request.resource.data.reference is string && request.resource.data.reference.size() <= 100
+          && request.resource.data.amount is int && request.resource.data.amount > 0 && request.resource.data.amount <= 999999999999
+          && request.resource.data.buckets is int && request.resource.data.sale is bool
+          && ((request.resource.data.sale && request.resource.data.buckets > 0 && request.resource.data.buckets <= 99999999 && request.resource.data.funding == 'BUSINESS')
+            || (!request.resource.data.sale && request.resource.data.buckets == 0 && request.resource.data.funding in ['BUSINESS','PERSONAL','UNKNOWN']));
+        allow update: if isAdmin(b) && openMonth(resource.data.month) && audited(request.resource.data)
+          && resource.data.voidReason == '' && shortText(request.resource.data.voidReason,240)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voidReason','updatedAt','updatedBy']);
+      }
+      match /investmentLots/{id} {
+        allow read: if isAdmin(b);
+        allow create: if isAdmin(b) && audited(request.resource.data) && monthKey(request.resource.data.month)
+          && shortText(request.resource.data.name,120) && request.resource.data.coop is string && request.resource.data.coop.size() <= 120
+          && request.resource.data.keys().hasOnly(['name','month','coop','updatedBy','updatedAt']);
+      }
+      match /investmentExternal/{id} {
+        allow read: if isAdmin(b);
+        allow create: if isAdmin(b) && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+          && validDate(request.resource.data.fechaOperativa) && request.resource.data.fechaOperativa >= businessData(b).startDate
+          && request.resource.data.amount is int && request.resource.data.amount > 0 && request.resource.data.amount <= 999999999999
+          && request.resource.data.funding in ['PERSONAL','UNKNOWN'] && shortText(request.resource.data.concept,120)
+          && request.resource.data.voidReason == '' && request.resource.data.keys().hasOnly(['createdBy','createdAt','fechaOperativa','amount','funding','concept','voidReason'])
+          && getAfter(/databases/$(database)/documents/businesses/$(b)/investmentLinks/$(('investmentExternal_' + id))).data.active;
+        allow update: if isAdmin(b) && audited(request.resource.data) && resource.data.voidReason == '' && shortText(request.resource.data.voidReason,240)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['voidReason','updatedBy','updatedAt']);
+      }
+      match /investmentLinks/{key} {
+        function validLink(d) {
+          return d.source in ['expenses','feedPurchases','investmentExternal','notebookRows']
+            && d.sourceId is string && d.sourceId.matches('^[^/]+$') && key == d.source + '_' + d.sourceId
+            && (d.lotId == '__shared__' || exists(/databases/$(database)/documents/businesses/$(b)/investmentLots/$(d.lotId)))
+            && getAfter(/databases/$(database)/documents/businesses/$(b)/$(d.source)/$(d.sourceId)).data.get('voidReason','') == ''
+            && (d.source != 'notebookRows' || !getAfter(/databases/$(database)/documents/businesses/$(b)/notebookRows/$(d.sourceId)).data.sale)
+            && d.keys().hasOnly(['source','sourceId','lotId','concept','active','reason','updatedAt','updatedBy'])
+            && d.active == true && d.reason == '' && shortText(d.concept,120);
+        }
+        allow read: if isAdmin(b);
+        allow create: if isAdmin(b) && audited(request.resource.data) && validLink(request.resource.data);
+        allow update: if isAdmin(b) && audited(request.resource.data)
+          && ((!resource.data.active && validLink(request.resource.data))
+            || (resource.data.active && request.resource.data.active == false && shortText(request.resource.data.reason,240)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active','reason','updatedAt','updatedBy'])));
+        match /changes/{id} {
+          allow read: if isAdmin(b);
+          allow create: if isAdmin(b) && audited(request.resource.data) && shortText(request.resource.data.reason,240);
+        }
+      }
       match /coops/{id} {
         allow delete: if isAdmin(b);
         allow read: if isActive(b);
@@ -281,6 +372,9 @@ service cloud.firestore {
                'categoryId', 'amount', 'methodId', 'description'])
           && request.resource.data.categoryId is string
           && request.resource.data.categoryId.size() > 0
+          && (request.resource.data.categoryId != '__investment_purchase' || (isAdmin(b)
+            && get(/databases/$(database)/documents/businesses/$(b)/paymentMethods/$(request.resource.data.methodId)).data.active
+            && getAfter(/databases/$(database)/documents/businesses/$(b)/investmentLinks/$(('expenses_' + id))).data.active))
           && request.resource.data.amount is int
           && request.resource.data.amount > 0
           && request.resource.data.methodId is string
