@@ -7,6 +7,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import com.egglytics.R
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,8 +41,13 @@ internal fun pesos(n: Long): String = NumberFormat.getIntegerInstance(Locale.for
 internal fun FinanceSelect(label: String, value: String, choices: List<Pair<String,String>>, change: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { open = true }, enabled = choices.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-            Text(label + " · " + (choices.find { it.first == value }?.second ?: "Seleccionar"))
+        OutlinedButton(onClick = { open = true }, enabled = choices.isNotEmpty(), modifier = financeActionSize, shape = fieldShape) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = egglyticsColors.onSurfaceVariant)
+                Text(choices.find { it.first == value }?.second ?: if (choices.isEmpty()) "Sin opciones disponibles" else "Seleccionar",
+                    style = MaterialTheme.typography.titleMedium, color = egglyticsColors.onSurface)
+            }
+            Icon(painterResource(R.drawable.ic_account_chevron), null, Modifier.rotate(if (open) -90f else 90f))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 340.dp)) {
             choices.forEach { (id, text) -> DropdownMenuItem(text = { Text(text) }, onClick = { change(id); open = false }) }
@@ -75,6 +88,14 @@ internal fun FinanceMonthField(label: String, value: YearMonth, last: YearMonth,
 internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cash: CashUiState,
     start: (String) -> Unit, end: (String) -> Unit, back: () -> Unit, vm: FinanceViewModel = viewModel()) {
     val cutoff = session.business.startDate
+    val window = LocalActivity.current?.window
+    val view = LocalView.current
+    DisposableEffect(window, view) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        val previous = bars?.isAppearanceLightStatusBars ?: false
+        bars?.isAppearanceLightStatusBars = true
+        onDispose { bars?.isAppearanceLightStatusBars = previous }
+    }
     var selected by financeDraft(session.uid, "lastNotebookMonth") { YearMonth.from(cutoff).minusMonths(1).toString() }
     val month = YearMonth.parse(selected)
     var revision by remember { mutableIntStateOf(0) }
@@ -119,14 +140,14 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
     }
     if (busy) AlertDialog(onDismissRequest = {}, title = { Text("Confirmando con el servidor") },
         text = { CircularProgressIndicator() }, confirmButton = {})
-    Scaffold { insets ->
+    Scaffold(containerColor = egglyticsColors.background, contentColor = egglyticsColors.onSurface) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).imePadding()) {
             ModuleHeader(page, session.business.name, back)
             // Keep the form composed during a refresh so a failed connection preserves the draft.
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = !busy, onClick = { error = ""; revision++ }) { Text("Actualizar") }
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     if (busy || (!ready && error.isEmpty())) CircularProgressIndicator()
+                    TextButton(enabled = !busy, onClick = { error = ""; revision++ }) { Text("Actualizar") }
                 }
                 if (error.isNotEmpty()) Text(error, color = egglyticsColors.error)
                 if (page == "Resumen general") {
@@ -151,13 +172,23 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
 private fun GeneralReport(headers: List<NotebookMonth>, cutoff: LocalDate, cash: CashUiState,
     start: (String) -> Unit, end: (String) -> Unit, catalog: InvestmentCatalog?) {
     val today = LocalDate.now(OperationalDate.BOGOTA_ZONE)
-    Button(onClick = {
+    val summary = cash.summary
+    if (summary != null) {
+        BalanceHighlight("Dinero disponible hoy", pesos(summary.totalCashBalance))
+        if (summary.balancesByMethod.isEmpty()) FinanceNotice("Aún no hay medios de pago registrados.")
+        val missing = summary.balancesByMethod.filterNot { it.hasBase }
+        if (missing.isNotEmpty()) FinanceNotice("Saldo calculado desde cero para " +
+            missing.joinToString { it.method.name } + ". Falta apertura o conteo en esos medios.")
+        if (cash.hasPendingSync) FinanceNotice("Saldo provisional · hay movimientos pendientes de sincronización.")
+    }
+    SectionPanel("Período del informe") {
+    OutlinedButton(modifier = financeActionSize, shape = fieldShape, onClick = {
         start(headers.minOfOrNull { it.month.atDay(1) }?.toString() ?: cutoff.toString())
         end(today.toString())
     }) { Text("Desde el primer registro") }
     CalendarField("Desde", cash.periodStartInput, start)
     CalendarField("Hasta", cash.periodEndInput, end)
-    val summary = cash.summary
+    }
     if (summary == null || cash.periodError != null) {
         Text(cash.periodError ?: cash.error ?: "Cargando movimientos…")
         return
@@ -173,26 +204,34 @@ private fun GeneralReport(headers: List<NotebookMonth>, cutoff: LocalDate, cash:
     val result = summary.resultSummary
     val operational = result.collected - result.refunded - result.operatingExpenses - result.feedPurchaseOutflows -
         result.withdrawn - result.invested
-    SectionPanel("Dinero disponible hoy") {
-        Text(pesos(summary.totalCashBalance), style = MaterialTheme.typography.headlineSmall)
-        if (summary.balancesByMethod.isEmpty()) Text("Aún no hay medios de pago registrados.")
-        val missing = summary.balancesByMethod.filterNot { it.hasBase }
-        if (missing.isNotEmpty()) Text("Saldo calculado desde cero para " +
-            missing.joinToString { it.method.name } + ". Falta apertura o conteo en esos medios.")
-        if (cash.hasPendingSync) Text("Saldo provisional: hay movimientos pendientes de sincronización.")
-    }
     SectionPanel("Flujo registrado del período") {
-        Text(pesos(collections - paid + operational), style = MaterialTheme.typography.headlineSmall)
+        Text(pesos(collections - paid + operational), style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold, color = egglyticsColors.primary)
         if (expectedMonths != reviewed.size || unknown > 0 || cash.hasPendingSync)
-            Text("Cifra parcial · revisa la cobertura, el origen de los pagos y la sincronización.")
-        Text("Meses históricos completos revisados: " + reviewed.size + " de " + expectedMonths)
-        reviewed.sortedBy { it.month }.forEach { Text(it.month.toString() + " · flujo " + pesos(it.totals.flow)) }
-        Text("Cuaderno · cobros " + pesos(collections) + " · pagos del negocio " + pesos(paid))
-        Text("Pagados personalmente " + pesos(reviewed.sumOf { it.totals.personalPaid }) + " · origen desconocido " + pesos(unknown))
-        Text("Operación · cobros " + pesos(result.collected) + " · reintegros " + pesos(result.refunded))
-        Text("Gastos " + pesos(result.operatingExpenses) + " · alimento comprado " + pesos(result.feedPurchaseOutflows))
-        Text("Inversiones pagadas por caja " + pesos(result.invested) + " · retiros " + pesos(result.withdrawn))
+            FinanceNotice("Cifra parcial · revisa la cobertura, el origen de los pagos y la sincronización.")
+        if (expectedMonths > 0) FinanceLine("Meses históricos revisados", "${reviewed.size} de $expectedMonths")
         Text("La apertura y los ajustes de conteo quedan fuera del flujo. Los meses parciales o pendientes de revisión se excluyen.")
+    }
+    if (expectedMonths > 0) SectionPanel("Cuaderno histórico") {
+        FinanceLine("Cobros", pesos(collections))
+        FinanceLine("Pagos del negocio", pesos(paid))
+        HorizontalDivider()
+        FinanceLine("Pagos personales", pesos(reviewed.sumOf { it.totals.personalPaid }))
+        FinanceLine("Origen sin identificar", pesos(unknown))
+        if (reviewed.isNotEmpty()) {
+            HorizontalDivider()
+            Text("Flujo por mes revisado", style = MaterialTheme.typography.titleSmall)
+            reviewed.sortedBy { it.month }.forEach { FinanceLine(it.month.toString(), pesos(it.totals.flow)) }
+        }
+    }
+    SectionPanel("Operación del período") {
+        FinanceLine("Cobros", pesos(result.collected))
+        HorizontalDivider()
+        FinanceLine("Reintegros", pesos(result.refunded))
+        FinanceLine("Gastos operativos", pesos(result.operatingExpenses))
+        FinanceLine("Compras de alimento", pesos(result.feedPurchaseOutflows))
+        FinanceLine("Inversiones pagadas por caja", pesos(result.invested))
+        FinanceLine("Retiros", pesos(result.withdrawn))
     }
     SectionPanel("Recuperación personal") {
         Text("Sin determinar. Para medirla hacen falta aportes y devoluciones de capital identificados.")
@@ -201,9 +240,9 @@ private fun GeneralReport(headers: List<NotebookMonth>, cutoff: LocalDate, cash:
         val keys = catalog.links.map { it.key }.toSet()
         val months = reviewed.map { it.month }.toSet()
         val assigned = catalog.sources.filter { it.key in keys && it.inReport(first, last, months) }
-        Text("Costo de los lotes · " + pesos(assigned.sumOf { it.amount }))
+        FinanceLine("Costo de los lotes", pesos(assigned.sumOf { it.amount }))
         val cashAssigned = assigned.filter { it.funding == Funding.BUSINESS }.sumOf { it.amount }
-        Text("Flujo antes de pagos asignados a lotes · " + pesos(collections - paid + operational + cashAssigned))
+        FinanceLine("Flujo antes de pagos asignados a lotes", pesos(collections - paid + operational + cashAssigned))
         Text("Se vuelven a sumar únicamente los pagos del negocio ya descontados en el flujo. La comparación depende de la cobertura y las asignaciones registradas.")
     }
 }
@@ -226,13 +265,27 @@ private fun NotebookEditor(month: YearMonth, header: NotebookMonth?, rows: List<
     val reviewed = header?.reviewed == true
     val totals = NotebookTotals.from(rows)
     val version = header?.version ?: 0
-    if (enabled) SectionPanel(if (reviewed) "Mes revisado" else if (header == null) "Mes sin cargar" else "Borrador") {
-        Text(totals.buckets.toString() + " cubetas · Cobrado " + pesos(totals.collected))
-        Text("Pagado por el negocio " + pesos(totals.businessPaid) + " · Flujo " + pesos(totals.flow))
-        Text("Personal " + pesos(totals.personalPaid) + " · Sin identificar " + pesos(totals.unknownPaid))
-        OutlinedButton(onClick = { action = "review"; reason = "" }) { Text(if (reviewed) "Reabrir mes" else "Revisar y confirmar mes") }
+    var details by rememberSaveable { mutableStateOf(false) }
+    var showRows by rememberSaveable { mutableStateOf(false) }
+    if (enabled) {
+        if (header == null) FinanceNotice("Mes sin cargar · todavía no hay un flujo registrado.")
+        else BalanceHighlight("Flujo del mes · " + (if (reviewed) "Revisado" else "Borrador"), pesos(totals.flow))
+        if (header != null) SectionPanel("Balance del cuaderno") {
+            FinanceLine("Cubetas vendidas", totals.buckets.toString())
+            FinanceLine("Cobrado", pesos(totals.collected))
+            FinanceLine("Pagado por el negocio", pesos(totals.businessPaid))
+            TextButton(onClick = { details = !details }) { Text(if (details) "Ocultar otros pagos" else "Ver otros pagos") }
+            if (details) {
+                FinanceLine("Pagado personalmente", pesos(totals.personalPaid))
+                FinanceLine("Origen sin identificar", pesos(totals.unknownPaid))
+            }
+        }
+        if (!reviewed) TabRow(selectedTabIndex = if (showRows) 1 else 0) {
+            Tab(selected = !showRows, onClick = { showRows = false }, text = { Text("Registrar") })
+            Tab(selected = showRows, onClick = { showRows = true }, text = { Text("Registros (${rows.size})") })
+        }
     }
-    if (!reviewed) SectionPanel("Registrar en el cuaderno") {
+    if (!reviewed && !showRows) SectionPanel("Registrar en el cuaderno") {
         FinanceSelect("Registro", if (sale) "Venta cobrada" else "Gasto pagado",
             listOf("Venta cobrada","Gasto pagado").map { it to it }) { type = it; label = "" }
         if (!sale) {
@@ -245,8 +298,8 @@ private fun NotebookEditor(month: YearMonth, header: NotebookMonth?, rows: List<
         CaptureField("Página y renglón (opcional)",reference,{ reference = it })
         val duplicate = rows.any { it.voidReason.isEmpty() && it.sale == sale && it.label.equals(label.trim(),true) &&
             it.amount == amount.toLongOrNull() && (!sale || it.buckets == buckets.toLongOrNull()) }
-        if (duplicate) Text("Existe una fila similar. Comprueba el renglón antes de registrar otra.")
-        Button(enabled = enabled && label.isNotBlank() && amount.toLongOrNull() in 1L..999_999_999_999L &&
+        if (duplicate) FinanceNotice("Existe una fila similar. Comprueba el renglón antes de registrar otra.")
+        Button(modifier = financeActionSize, shape = fieldShape, enabled = enabled && label.isNotBlank() && amount.toLongOrNull() in 1L..999_999_999_999L &&
             (!sale || buckets.toLongOrNull() in 1L..99_999_999L), onClick = {
             run {
                 val row = NotebookEntry(id, month,sale,label.trim(),amount.toLong(),if (sale) buckets.toLong() else 0,
@@ -259,12 +312,19 @@ private fun NotebookEditor(month: YearMonth, header: NotebookMonth?, rows: List<
             }
         }) { Text("Guardar registro") }
     }
-    if (enabled) rows.forEach { row -> SectionPanel(row.label) {
-        Text((if (row.sale) row.buckets.toString() + " cubetas · Cobrado " else row.funding.label + " · Pagado ") + pesos(row.amount))
-        if (row.reference.isNotEmpty()) Text(row.reference)
-        if (row.voidReason.isNotEmpty()) Text("Anulado · " + row.voidReason)
-        else if (!reviewed) TextButton(onClick = { action = row.id; reason = "" }) { Text("Anular por error") }
-    } }
+    if (enabled && (reviewed || showRows)) {
+        if (rows.isEmpty()) FinanceNotice("Este mes aún no tiene registros.")
+        rows.forEach { row -> SectionPanel(row.label) {
+            FinanceLine(if (row.sale) "Venta cobrada" else "Gasto pagado", pesos(row.amount))
+            if (row.sale) FinanceLine("Cubetas", row.buckets.toString()) else FinanceLine("Pagado por", row.funding.label)
+            if (row.reference.isNotEmpty()) Text("Referencia · " + row.reference)
+            if (row.voidReason.isNotEmpty()) FinanceNotice("Anulado · " + row.voidReason)
+            else if (!reviewed) TextButton(onClick = { action = row.id; reason = "" }) { Text("Anular por error", color = egglyticsColors.error) }
+        } }
+        OutlinedButton(modifier = financeActionSize, shape = fieldShape, onClick = { action = "review"; reason = "" }) {
+            Text(if (reviewed) "Reabrir mes" else "Revisar y confirmar mes")
+        }
+    }
     if (action.isNotEmpty()) AlertDialog(onDismissRequest = { action = "" },
         title = { Text(if (action == "review") if (reviewed) "Reabrir el mes" else "Confirmar revisión" else "Anular registro") },
         text = { Column {

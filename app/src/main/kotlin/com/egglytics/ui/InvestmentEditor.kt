@@ -40,16 +40,18 @@ internal fun InvestmentEditor(catalog: InvestmentCatalog, cutoff: LocalDate, rep
     }
     val assigned = catalog.links.map { it.key }.toSet()
     val allAssigned = catalog.sources.filter { it.key in assigned }
-    SectionPanel("Inversión documentada") {
-        if (enabled) {
-            Text(pesos(allAssigned.sumOf { it.amount }), style = MaterialTheme.typography.headlineSmall)
-            Funding.entries.forEach { by -> Text(by.label + " · " + pesos(allAssigned.filter { it.funding == by }.sumOf { it.amount })) }
-            Text("Suma de las partidas vinculadas vigentes. Un lote sin partidas está pendiente de completar.")
+    if (enabled) {
+        BalanceHighlight("Inversión documentada", pesos(allAssigned.sumOf { it.amount }))
+        SectionPanel("Origen del dinero") {
+            Funding.entries.forEach { by -> FinanceLine(by.label, pesos(allAssigned.filter { it.funding == by }.sumOf { it.amount })) }
         }
-        OutlinedButton(onClick = { begin("lot") }, enabled = enabled) { Text("Registrar lote") }
-        if (catalog.lots.isNotEmpty()) FinanceSelect("Lote",selected,catalog.lots.map { it.id to (it.name + " · " + it.month) }) {
+    }
+    SectionPanel("Lotes de inversión") {
+        if (enabled && catalog.lots.isEmpty()) Text("Registra el primer lote para asociar sus compras y gastos.")
+        if (catalog.lots.isNotEmpty()) FinanceSelect("Consultar lote",selected,catalog.lots.map { it.id to (it.name + " · " + it.month) }) {
             selected = it; mode = ""; correction = ""
         }
+        if (mode != "lot") OutlinedButton(modifier = financeActionSize, shape = fieldShape, onClick = { begin("lot") }, enabled = enabled) { Text("Registrar lote") }
     }
     if (mode == "lot") SectionPanel("Nuevo lote") {
         CaptureField("Nombre del lote",lotName,{ lotName = it })
@@ -57,14 +59,15 @@ internal fun InvestmentEditor(catalog: InvestmentCatalog, cutoff: LocalDate, rep
             date = it.atDay(1).toString()
         }
         CaptureField("Galpón (opcional)",coop,{ coop = it })
-        Button(enabled = enabled && lotName.isNotBlank(), onClick = { run {
+        Button(modifier = financeActionSize, shape = fieldShape, enabled = enabled && lotName.isNotBlank(), onClick = { run {
             repo.createLot(opId,lotName,YearMonth.from(LocalDate.parse(date)),coop); selected = opId; mode = ""
         } }) { Text("Guardar lote") }
+        TextButton(onClick = { mode = "" }) { Text("Cerrar formulario") }
     }
     val shared = catalog.links.filter { it.lotId == SHARED_INVESTMENT }
     if (shared.isNotEmpty()) SectionPanel("Partidas compartidas pendientes de reparto") {
         shared.forEach { link ->
-            Text(link.concept + " · " + (catalog.sources.find { it.key == link.key }?.let { pesos(it.amount) } ?: "Fuente anulada"))
+            FinanceLine(link.concept, catalog.sources.find { it.key == link.key }?.let { pesos(it.amount) } ?: "Fuente anulada")
             TextButton(enabled = enabled, onClick = { key = link.key; correction = "unlink"; reason = "" }) { Text("Quitar asignación compartida") }
         }
     }
@@ -73,22 +76,26 @@ internal fun InvestmentEditor(catalog: InvestmentCatalog, cutoff: LocalDate, rep
     val sources = assignedSources(lot.id,catalog.links,catalog.sources)
     SectionPanel(lot.name) {
         Text(listOf(lot.month.toString(), lot.coop).filter { it.isNotBlank() }.joinToString(" · "))
-        Text(if (sources.isEmpty()) "Pendiente de partidas" else "Costo documentado · " + pesos(sources.sumOf { it.amount }))
-        Button(onClick = { begin("link") }, enabled = enabled) { Text("Vincular pago registrado") }
-        OutlinedButton(onClick = { begin("pay") }, enabled = enabled) { Text("Registrar desembolso nuevo") }
-        Text("Para pagos anteriores al corte, registra el gasto en Historial mensual y vincúlalo aquí. Si es una compra operativa de alimento o mantenimiento, regístrala en su módulo y vincula el pago.")
+        if (sources.isEmpty()) FinanceNotice("Lote pendiente de partidas.") else FinanceLine("Costo documentado", pesos(sources.sumOf { it.amount }))
+        HorizontalDivider()
+        if (mode != "link" && mode != "pay") {
+            Button(modifier = financeActionSize, shape = fieldShape, onClick = { begin("link") }, enabled = enabled) { Text("Vincular pago registrado") }
+            OutlinedButton(modifier = financeActionSize, shape = fieldShape, onClick = { begin("pay") }, enabled = enabled) { Text("Registrar desembolso nuevo") }
+        }
     }
     if (mode == "link") SectionPanel("Pagos disponibles") {
+        Text("Los pagos anteriores al corte se cargan en Historial mensual. Las compras operativas de alimento y mantenimiento se vinculan desde sus registros.")
         val available = catalog.sources.filter { it.key !in assigned }
         if (available.isEmpty()) Text("No hay pagos pendientes de asignar.")
         FinanceSelect("Fuente",key,available.map { it.key to (it.month.toString() + " · " + it.label + " · " + pesos(it.amount) + " · " + it.funding.label + " · " + it.key.takeLast(6)) }) { key = it }
         CaptureField("Concepto en el lote", concept, { concept = it })
-        Button(enabled = enabled && key.isNotBlank() && concept.isNotBlank(),onClick = { run {
+        Button(modifier = financeActionSize, shape = fieldShape, enabled = enabled && key.isNotBlank() && concept.isNotBlank(),onClick = { run {
             repo.assign(lot.id,available.first { it.key == key },concept.trim()); mode = ""
         } }) { Text("Vincular sin repetir el pago") }
-        OutlinedButton(enabled = enabled && key.isNotBlank() && concept.isNotBlank(),onClick = { run {
+        OutlinedButton(modifier = financeActionSize, shape = fieldShape, enabled = enabled && key.isNotBlank() && concept.isNotBlank(),onClick = { run {
             repo.assign(SHARED_INVESTMENT,available.first { it.key == key },concept.trim()); mode = ""
         } }) { Text("Marcar como compartido entre lotes") }
+        TextButton(onClick = { mode = "" }) { Text("Cerrar formulario") }
     }
     if (mode == "pay") SectionPanel("Desembolso independiente") {
         CalendarField("Fecha del pago",date,{ date = it })
@@ -98,19 +105,23 @@ internal fun InvestmentEditor(catalog: InvestmentCatalog, cutoff: LocalDate, rep
         if (funding == Funding.BUSINESS) FinanceSelect("Sale de",method,methods.map { it.id to it.name }) { method = it }
         else Text("Quedará fuera del saldo de caja del negocio.")
         if (funding == Funding.PERSONAL) Text("Usa esta opción si pagaste directamente. Si primero ingresaste dinero a caja, el aporte queda pendiente de conciliación.")
-        if (LocalDate.parse(date) < cutoff) Text("Este pago corresponde al cuaderno. Regístralo en Historial mensual.")
-        Button(enabled = enabled && concept.isNotBlank() && LocalDate.parse(date) in cutoff..today &&
+        if (LocalDate.parse(date) < cutoff) FinanceNotice("Este pago corresponde al cuaderno. Regístralo en Historial mensual.")
+        Button(modifier = financeActionSize, shape = fieldShape, enabled = enabled && concept.isNotBlank() && LocalDate.parse(date) in cutoff..today &&
             (amount.toLongOrNull() ?: 0) in 1L..999_999_999_999L && (funding != Funding.BUSINESS || methods.any { it.id == method }),
             onClick = { run {
                 repo.disburse(opId,lot.id,LocalDate.parse(date),amount.toLong(),concept.trim(),funding,method)
                 mode = ""
             } }) { Text("Confirmar desembolso") }
+        TextButton(onClick = { mode = "" }) { Text("Cerrar formulario") }
     }
     catalog.links.filter { it.lotId == selected }.forEach { link ->
         val source = sources.find { it.key == link.key }
         SectionPanel(link.concept) {
-            Text(source?.let { it.month.toString() + " · " + it.label + " · " + it.funding.label + " · " + pesos(it.amount) }
-                ?: "Fuente anulada o no disponible · excluida del costo")
+            if (source != null) {
+                FinanceLine("Importe", pesos(source.amount))
+                FinanceLine("Pagado por", source.funding.label)
+                Text(source.month.toString() + " · " + source.label)
+            } else FinanceNotice("Fuente anulada o no disponible · excluida del costo")
             TextButton(enabled = enabled,onClick = { key = link.key; correction = "unlink"; reason = "" }) { Text("Quitar asignación") }
             if (source != null && link.key.startsWith("investmentExternal_")) TextButton(enabled = enabled,
                 onClick = { key = link.key; correction = "void"; reason = "" }) { Text("Anular desembolso externo") }

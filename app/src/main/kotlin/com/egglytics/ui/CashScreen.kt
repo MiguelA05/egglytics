@@ -169,7 +169,7 @@ fun CashScreen(
 
 
 @Composable
-private fun BalanceHighlight(label: String, amount: String) {
+internal fun BalanceHighlight(label: String, amount: String) {
     Surface(color = egglyticsColors.primary, contentColor = egglyticsColors.onPrimary, shape = panelShape) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, style = MaterialTheme.typography.titleMedium)
