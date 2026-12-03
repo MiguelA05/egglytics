@@ -207,7 +207,7 @@ private fun outflows(state: ExpensesUiState): List<OutflowRow> = buildList {
     val methods = state.paymentMethods.associate { it.id to it.name }
     state.expenses.forEach { (e, pending) ->
         add(OutflowRow(ReversalTargetCollection.EXPENSES, e.id, e.fechaOperativa, e.createdAt,
-            "Gasto · ${categories[e.categoryId] ?: e.categoryId}", e.amount, methods[e.methodId] ?: e.methodId,
+            if (e.isInvestment) "Desembolso de inversión" else "Gasto · ${categories[e.categoryId] ?: e.categoryId}", e.amount, methods[e.methodId] ?: e.methodId,
             e.description, e.note, pending))
     }
     state.withdrawals.forEach { (w, pending) ->

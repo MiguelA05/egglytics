@@ -268,7 +268,7 @@ private fun LazyListScope.closingHistory(state: CountsAndOpeningUiState, currenc
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        text = "Gastos op.: ${s["operatingExpensesTotal"] ?: 0L} $currency · Compras alim.: ${s["feedPurchasesTotal"] ?: 0L} $currency · Retiros: ${s["withdrawalsTotal"] ?: 0L} $currency",
+                        text = "Gastos op.: ${s["operatingExpensesTotal"] ?: 0L} $currency · Inversiones: ${s["investmentOutflows"] ?: 0L} $currency · Compras alim.: ${s["feedPurchasesTotal"] ?: 0L} $currency · Retiros: ${s["withdrawalsTotal"] ?: 0L} $currency",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (omittedKeys.isEmpty()) {

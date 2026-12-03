@@ -24,6 +24,14 @@ internal fun CashRoute(
     onBack: () -> Unit,
 ) {
     val cashUi by cashViewModel.uiState.collectAsStateWithLifecycle()
+    var ledger by rememberSaveable(session.uid) { mutableStateOf<String?>(null) }
+    val selected = ledger
+    if (selected != null) {
+        androidx.activity.compose.BackHandler { ledger = null }
+        FinanceRoute(selected, session, cashUi, cashViewModel::onPeriodStartChange,
+            cashViewModel::onPeriodEndChange, back = { ledger = null })
+        return
+    }
     CashScreen(
         businessName = session.business.name,
         currency = session.business.currency,
@@ -31,6 +39,8 @@ internal fun CashRoute(
         onBack = onBack,
         onPeriodStartChange = cashViewModel::onPeriodStartChange,
         onPeriodEndChange = cashViewModel::onPeriodEndChange,
+        openLedger = { ledger = it },
+        admin = session.member.role == com.egglytics.domain.model.MemberRole.ADMIN,
     )
 }
 
@@ -42,6 +52,8 @@ fun CashScreen(
     onBack: () -> Unit,
     onPeriodStartChange: (String) -> Unit,
     onPeriodEndChange: (String) -> Unit,
+    openLedger: (String) -> Unit = {},
+    admin: Boolean = false,
 ) {
     var analysis by rememberSaveable { mutableStateOf(false) }
     var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -57,6 +69,15 @@ fun CashScreen(
             }
             key(analysis) {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        SectionPanel("Seguimiento del negocio") {
+                            AccountLink("Resumen general") { openLedger("Resumen general") }
+                            if (admin) {
+                                AccountLink("Historial mensual") { openLedger("Historial mensual") }
+                                AccountLink("Inversiones") { openLedger("Inversiones") }
+                            }
+                        }
+                    }
                     state.error?.let {
                         item { Text(it, color = egglyticsColors.error) }
                         return@LazyColumn
@@ -105,6 +126,7 @@ fun CashScreen(
                                         CashLine("Cobros", money(account.collections))
                                         CashLine("Reintegros", money(-account.refunds))
                                         CashLine("Gastos operativos", money(-account.expenses))
+                                        CashLine("Desembolsos de inversión", money(-account.investmentOutflows))
                                         CashLine("Compras de alimento", money(-account.feedPurchases))
                                         CashLine("Retiros personales", money(-account.withdrawals))
                                     }
