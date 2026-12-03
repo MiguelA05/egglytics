@@ -17,6 +17,7 @@ import java.time.Instant
 import javax.inject.Inject
 
 class FirebasePriceRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val firestore: FirebaseFirestore,
 ) : PriceRepository {
 
@@ -36,7 +37,7 @@ class FirebasePriceRepository @Inject constructor(
                 "syncedAt" to FieldValue.serverTimestamp(),
             ))
             Unit
-        }.await()
+        }.confirmWith(confirmations, "Precio de ${classification.name} guardado con vigencia desde $validFrom.").await()
     }
 
     override fun observePrices(): Flow<List<Price>> = callbackFlow {

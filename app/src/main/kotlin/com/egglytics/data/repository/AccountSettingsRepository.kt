@@ -9,6 +9,7 @@ import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 class AccountSettingsRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val auth: FirebaseAuth,
     private val db: FirebaseFirestore,
     private val receipts: SubmissionReceiptStore,
@@ -19,7 +20,8 @@ class AccountSettingsRepository @Inject constructor(
 
     suspend fun name(value: String) {
         require(value.isNotBlank()) { "Ingresa tu nombre." }
-        members.document(user.uid).update("name", value.trim()).await()
+        members.document(user.uid).update("name", value.trim())
+            .confirmWith(confirmations, "Nombre actualizado.").await()
     }
 
     private suspend fun authenticate(password: String) {
@@ -28,12 +30,14 @@ class AccountSettingsRepository @Inject constructor(
 
     suspend fun email(password: String, address: String) {
         authenticate(password)
-        user.verifyBeforeUpdateEmail(address.trim()).await()
+        user.verifyBeforeUpdateEmail(address.trim())
+            .confirmWith(confirmations, "Se envió un correo a ${address.trim()} para verificar el cambio.").await()
     }
 
     suspend fun password(current: String, replacement: String) {
         authenticate(current)
-        user.updatePassword(replacement).await()
+        user.updatePassword(replacement)
+            .confirmWith(confirmations, "Contraseña actualizada.").await()
     }
 
     suspend fun checkDeletion(): String? {
@@ -60,7 +64,8 @@ class AccountSettingsRepository @Inject constructor(
                     "name" to "Cuenta eliminada", "email" to ""))
             }
         }.await()
-        user.delete().await()
+        user.delete()
+            .confirmWith(confirmations, "Tu cuenta se eliminó.", accountDeleted = true).await()
     }
 
     suspend fun saveMethod(id: String?, input: String, active: Boolean) {
@@ -79,12 +84,13 @@ class AccountSettingsRepository @Inject constructor(
             } else existing.exists() && existing.getBoolean("deleted") != true
             require(canSave) { "El catálogo cambió. Vuelve a abrir el medio." }
             tx.set(ref, mapOf("name" to name, "active" to active))
-        }.await()
+        }.confirmWith(confirmations, "Medio de pago guardado: $name.").await()
     }
 
     suspend fun deleteMethod(id: String) {
         business.collection("paymentMethods").document(id)
-            .update(mapOf("active" to false, "deleted" to true)).await()
+            .update(mapOf("active" to false, "deleted" to true))
+            .confirmWith(confirmations, "Medio de pago eliminado.").await()
     }
 
     suspend fun addExpenseCategory(input: String) {
@@ -102,6 +108,6 @@ class AccountSettingsRepository @Inject constructor(
         db.runTransaction { tx ->
             require(!tx.get(ref).exists()) { "Ya existe una categoría con ese nombre." }
             tx.set(ref, mapOf("name" to name, "active" to true))
-        }.await()
+        }.confirmWith(confirmations, "Categoría de gasto registrada: $name.").await()
     }
 }

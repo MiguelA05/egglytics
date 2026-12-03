@@ -7,9 +7,15 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.egglytics.data.repository.SessionState
+import com.egglytics.data.repository.WriteConfirmations
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.SideEffect
 
 @Composable
 internal fun EgglyticsApp(
+    confirmations: WriteConfirmations,
     sessionViewModel: SessionViewModel = viewModel(),
     eggStock: EggStockViewModel = viewModel(),
     homeViewModel: HomeViewModel = viewModel(),
@@ -22,6 +28,8 @@ internal fun EgglyticsApp(
 ) {
     val sessionUi by sessionViewModel.uiState.collectAsStateWithLifecycle()
     val session = sessionUi.sessionState
+    val uid = (session as? SessionState.Authenticated)?.uid
+    SideEffect { confirmations.bind(uid) }
 
     LaunchedEffect(session) {
         homeViewModel.syncSession(session)
@@ -109,5 +117,16 @@ internal fun EgglyticsApp(
                 )
             }
         }
+    }
+    val messages by confirmations.pending.collectAsStateWithLifecycle()
+    messages.firstOrNull { it.uid == uid || (uid == null && it.accountDeleted) }?.let { event ->
+        val dismiss = { confirmations.acknowledge(event.id) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            shape = panelShape,
+            title = { Text("Operación confirmada") },
+            text = { Text(event.message) },
+            confirmButton = { Button(onClick = dismiss) { Text("Entendido") } },
+        )
     }
 }

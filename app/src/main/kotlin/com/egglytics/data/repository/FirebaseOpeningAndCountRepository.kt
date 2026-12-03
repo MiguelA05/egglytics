@@ -27,6 +27,7 @@ import java.util.UUID
 import javax.inject.Inject
 
 class FirebaseOpeningAndCountRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val clock: Clock,
@@ -110,6 +111,7 @@ class FirebaseOpeningAndCountRepository @Inject constructor(
         }
 
         batch.commit()
+            .confirmWith(confirmations, "Apertura registrada con ${entries.size} saldos.")
             .addOnSuccessListener { onSuccess() }
             .addOnFailureListener { ex -> onError(ex.localizedMessage ?: "No se pudo guardar la apertura.") }
     }
@@ -176,6 +178,7 @@ class FirebaseOpeningAndCountRepository @Inject constructor(
         }
 
         batch.commit()
+            .confirmWith(confirmations, if (request.isClosing) "Cierre registrado." else "Conteo registrado.")
             .addOnSuccessListener { onSuccess(countIds) }
             .addOnFailureListener { ex -> onError(ex.localizedMessage ?: "No se pudo guardar el conteo/cierre.") }
     }

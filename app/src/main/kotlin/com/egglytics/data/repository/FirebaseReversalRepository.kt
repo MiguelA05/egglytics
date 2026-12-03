@@ -24,6 +24,7 @@ import java.util.Date
 import javax.inject.Inject
 
 class FirebaseReversalRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val clock: Clock,
@@ -91,6 +92,7 @@ class FirebaseReversalRepository @Inject constructor(
             .collection("reversals")
             .document(reversalId)
             .set(payload)
+            .confirmWith(confirmations, "Recolección anulada.")
             .addOnSuccessListener { onSuccess() }
             .addOnFailureListener { ex ->
                 onError(ex.localizedMessage ?: "No se pudo anular la recolección.")
@@ -147,6 +149,7 @@ class FirebaseReversalRepository @Inject constructor(
         batch.set(reversalsRef.document(paymentReversalId), paymentReversalPayload)
         batch.set(reversalsRef.document(saleReversalId), saleReversalPayload)
         batch.commit()
+            .confirmWith(confirmations, "Venta y cobro anulados.")
             .addOnSuccessListener { onSuccess() }
             .addOnFailureListener { ex ->
                 onError(ex.localizedMessage ?: "No se pudo anular la venta y su pago.")
@@ -184,6 +187,7 @@ class FirebaseReversalRepository @Inject constructor(
             .collection("reversals")
             .document(reversalId)
             .set(payload)
+            .confirmWith(confirmations, "Movimiento anulado.")
             .addOnSuccessListener { onSuccess() }
             .addOnFailureListener { ex ->
                 onError(ex.localizedMessage ?: "No se pudo anular el movimiento.")

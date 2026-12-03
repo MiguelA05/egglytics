@@ -24,6 +24,7 @@ import java.util.Date
 import javax.inject.Inject
 
 class FirebaseSaleRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val clock: Clock,
@@ -207,6 +208,7 @@ class FirebaseSaleRepository @Inject constructor(
         batch.set(businessRef.collection("sales").document(sale.id), salePayload)
         batch.set(businessRef.collection("payments").document(payment.id), paymentPayload)
         batch.commit()
+            .confirmWith(confirmations, "Venta y cobro registrados por ${sale.total} COP.")
             .addOnSuccessListener {
                 receiptStore.updateStatus(
                     uid = uid,
@@ -252,6 +254,7 @@ class FirebaseSaleRepository @Inject constructor(
             .collection("sales")
             .document(saleId)
             .update(updates)
+            .confirmWith(confirmations, "Venta marcada como entregada.")
             .addOnFailureListener { ex ->
                 onWriteError(ex.localizedMessage ?: "No se pudo marcar la entrega.")
             }

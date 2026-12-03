@@ -24,6 +24,7 @@ import java.util.Date
 import javax.inject.Inject
 
 class FirebaseFeedRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val clock: Clock,
@@ -231,6 +232,7 @@ class FirebaseFeedRepository @Inject constructor(
             .collection(collection)
             .document(docId)
             .set(payload)
+            .confirmWith(confirmations, summaryText)
             .addOnSuccessListener {
                 receiptStore.updateStatus(uid, BuildConfig.BUSINESS_ID, docId, SubmissionSyncStatus.CONFIRMED, null)
             }

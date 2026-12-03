@@ -21,6 +21,7 @@ import java.util.Date
 import javax.inject.Inject
 
 class FirebaseHarvestRepository @Inject constructor(
+    private val confirmations: WriteConfirmations,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val clock: Clock,
@@ -108,6 +109,7 @@ class FirebaseHarvestRepository @Inject constructor(
             .collection("harvests")
             .document(harvestId)
             .set(payload)
+            .confirmWith(confirmations, summaryText)
             .addOnSuccessListener {
                 receiptStore.updateStatus(
                     uid = uid,

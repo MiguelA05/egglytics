@@ -12,7 +12,11 @@ import kotlinx.coroutines.tasks.await
 data class NotebookMonth(val month: YearMonth, val version: Long, val reviewed: Boolean, val totals: NotebookTotals)
 data class InvestmentCatalog(val lots: List<InvestmentLot>, val links: List<LotLink>, val sources: List<InvestmentSource>)
 
-class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private val auth: FirebaseAuth) {
+class InvestmentRepository @Inject constructor(
+    db: FirebaseFirestore,
+    private val auth: FirebaseAuth,
+    private val confirmations: WriteConfirmations,
+) {
     private val business = db.collection("businesses").document(BuildConfig.BUSINESS_ID)
     private val firestore = db
     private val months = business.collection("notebookMonths")
@@ -63,7 +67,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
                 "funding" to row.funding.name, "reference" to row.reference, "voidReason" to "",
                 "createdBy" to uid, "createdAt" to FieldValue.serverTimestamp()))
             tx.set(month.reference, header(version + 1, false, totals))
-        }.await()
+        }.confirmWith(confirmations, if (row.voidReason.isNotBlank()) "Registro del cuaderno anulado." else "Registro guardado en el cuaderno de ${row.month}.").await()
     }
 
     suspend fun review(month: YearMonth, version: Long, reviewed: Boolean, reason: String, totals: NotebookTotals) {
@@ -74,7 +78,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
             tx.set(current.reference, header(version + 1, reviewed, totals))
             tx.set(current.reference.collection("reviews").document((version + 1).toString()),
                 audit() + mapOf("reviewed" to reviewed, "reason" to reason))
-        }.await()
+        }.confirmWith(confirmations, if (reviewed) "Mes $month revisado y confirmado." else "Mes $month reabierto.").await()
     }
 
     suspend fun catalog(): InvestmentCatalog {
@@ -114,7 +118,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
                 require(prior.getString("name") == name.trim() && prior.getString("month") == month.toString() &&
                     prior.getString("coop") == coop.trim()) { "Este lote ya se confirmó con otros datos. Actualiza el catálogo." }
             } else tx.set(ref, audit() + mapOf("name" to name.trim(), "month" to month.toString(), "coop" to coop.trim()))
-        }.await()
+        }.confirmWith(confirmations, "Lote ${name.trim()} registrado.").await()
     }
 
     private fun linkData(lot: String, collection: String, id: String, concept: String) =
@@ -129,7 +133,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
             if (prev.getBoolean("active") == true) {
                 require(prev.getString("lotId") == lot) { "Esta partida ya pertenece a otro lote." }
             } else tx.set(ref,linkData(lot, collection, id, concept))
-        }.await()
+        }.confirmWith(confirmations, "Pago vinculado a la inversión.").await()
     }
 
     suspend fun unlink(link: LotLink, reason: String) {
@@ -140,7 +144,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
             require(prev.getString("lotId") == link.lotId)
             tx.update(ref,audit() + mapOf("active" to false,"reason" to reason))
             tx.set(ref.collection("changes").document(), audit() + mapOf("lotId" to link.lotId,"reason" to reason))
-        }.await()
+        }.confirmWith(confirmations, "Asignación retirada. El pago se conserva en su origen.").await()
     }
 
     suspend fun disburse(id: String, lot: String, date: LocalDate, amount: Long, concept: String, funding: Funding, method: String) {
@@ -167,7 +171,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
             tx.set(ref, data + mapOf("fechaOperativa" to date.toString(), "amount" to amount,
                 "createdAt" to FieldValue.serverTimestamp(), "createdBy" to uid))
             tx.set(links.document(collection + "_" + id),linkData(lot,collection,id,concept))
-        }.await()
+        }.confirmWith(confirmations, "Desembolso de inversión registrado por $amount COP.").await()
     }
 
     suspend fun voidExternal(source: InvestmentSource, reason: String) {
@@ -179,7 +183,7 @@ class InvestmentRepository @Inject constructor(db: FirebaseFirestore, private va
                 require(current.getString("voidReason").isNullOrEmpty()) { "Otra persona ya anuló este pago." }
                 tx.update(ref, audit() + mapOf("voidReason" to reason))
             }
-        }.await()
+        }.confirmWith(confirmations, "Desembolso externo anulado.").await()
     }
 }
 

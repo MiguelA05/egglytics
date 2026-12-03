@@ -14,7 +14,11 @@ data class Coop(val id: String, val name: String, val hens: Long, val active: Bo
 data class EggOpening(val date: LocalDate, val quantity: Long)
 data class CoopCollection(val coop: Coop, val collected: Long, val discarded: Long)
 
-class EggStockRepository @Inject constructor(db: FirebaseFirestore, private val receipts: SubmissionReceiptStore) {
+class EggStockRepository @Inject constructor(
+    db: FirebaseFirestore,
+    private val receipts: SubmissionReceiptStore,
+    private val confirmations: WriteConfirmations,
+) {
     private val business = db.collection("businesses").document(BuildConfig.BUSINESS_ID)
     private val coops = business.collection("coops")
     private val opening = business.collection("eggStock").document("opening")
@@ -41,11 +45,14 @@ class EggStockRepository @Inject constructor(db: FirebaseFirestore, private val 
 
     fun saveCoop(id: String?, name: String, hens: Long, active: Boolean) =
         (id?.let { coops.document(it) } ?: coops.document()).set(mapOf("name" to name.trim(), "hens" to hens, "active" to active))
+            .confirmWith(confirmations, "Galpón ${name.trim()} guardado.")
 
     fun deleteCoop(id: String) = coops.document(id).delete()
+            .confirmWith(confirmations, "Galpón borrado.")
 
     fun open(date: String, quantity: Long, uid: String) =
         opening.set(mapOf("date" to date, "quantity" to quantity, "createdBy" to uid, "createdAt" to FieldValue.serverTimestamp()))
+            .confirmWith(confirmations, "Apertura de huevos registrada: $quantity huevos.")
 
     fun record(rows: List<CoopCollection>, date: String, uid: String, note: String): com.google.android.gms.tasks.Task<Void> {
         require(rows.isNotEmpty() && rows.all { it.discarded in 0..it.collected })
@@ -62,9 +69,13 @@ class EggStockRepository @Inject constructor(db: FirebaseFirestore, private val 
                 "collected" to row.collected, "discarded" to row.discarded, "fechaOperativa" to date,
                 "createdAt" to now, "syncedAt" to FieldValue.serverTimestamp(), "createdBy" to uid, "note" to note))
         }
-        return batch.commit().addOnCompleteListener { task ->
-            ids.forEach { id -> receipts.updateStatus(uid, BuildConfig.BUSINESS_ID, id,
-                if (task.isSuccessful) SubmissionSyncStatus.CONFIRMED else SubmissionSyncStatus.REJECTED, task.exception?.localizedMessage) }
-        }
+        return batch.commit()
+            .confirmWith(confirmations, "Ronda de recolección registrada para el $date.")
+            .addOnCompleteListener { task ->
+                val status = if (task.isSuccessful) SubmissionSyncStatus.CONFIRMED else SubmissionSyncStatus.REJECTED
+                ids.forEach { id ->
+                    receipts.updateStatus(uid, BuildConfig.BUSINESS_ID, id, status, task.exception?.localizedMessage)
+                }
+            }
     }
 }
