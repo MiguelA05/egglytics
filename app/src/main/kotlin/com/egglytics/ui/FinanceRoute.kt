@@ -107,6 +107,9 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
     var error by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val admin = session.member.role == MemberRole.ADMIN
+    val generalReport = page == "Resumen general"
+    val loadingReport = generalReport && error.isEmpty() && cash.error == null && cash.periodError == null &&
+        (!ready || cash.summary == null)
     val repo = vm.repository
     LaunchedEffect(page, selected, revision, session.uid) {
         try {
@@ -146,12 +149,16 @@ internal fun FinanceRoute(page: String, session: SessionState.Authenticated, cas
             // Keep the form composed during a refresh so a failed connection preserves the draft.
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    if (busy || (!ready && error.isEmpty())) CircularProgressIndicator()
-                    TextButton(enabled = !busy, onClick = { error = ""; revision++ }) { Text("Actualizar") }
+                    if (!generalReport && (busy || (!ready && error.isEmpty()))) CircularProgressIndicator()
+                    TextButton(enabled = !busy && !loadingReport, onClick = { error = ""; revision++ }) { Text("Actualizar") }
                 }
                 if (error.isNotEmpty()) Text(error, color = egglyticsColors.error)
-                if (page == "Resumen general") {
-                    if (ready) GeneralReport(headers, cutoff, cash, start, end, catalog.takeIf { admin })
+                if (generalReport) {
+                    when {
+                        loadingReport -> GeneralReportSkeleton()
+                        ready -> GeneralReport(headers, cutoff, cash, start, end, catalog.takeIf { admin })
+                        error.isEmpty() -> Text(cash.error ?: cash.periodError.orEmpty(), color = egglyticsColors.error)
+                    }
                 } else if (admin && page == "Historial mensual") {
                     FinanceMonthField("Mes del cuaderno", month, YearMonth.from(cutoff).minusMonths(1), !busy) {
                         selected = it.toString(); error = ""
