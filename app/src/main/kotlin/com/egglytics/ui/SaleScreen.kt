@@ -383,7 +383,13 @@ private fun SaleRowCard(
                 )
             } else {
                 if (balancesAvailable && sale.paymentTerms == "credit" && paidAmount == 0L) {
-                    Button(onClick = onCollect, enabled = !observed.isPendingWrite) { Text("Registrar cobro") }
+                    Button(
+                        onClick = onCollect,
+                        enabled = !observed.isPendingWrite,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Registrar cobro")
+                    }
                 }
                 if (sale.paymentTerms == null && sale.deliveryStatus == DeliveryStatus.PENDING) {
                     OutlinedButton(
