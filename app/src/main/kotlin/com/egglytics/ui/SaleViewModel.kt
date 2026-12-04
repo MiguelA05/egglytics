@@ -47,6 +47,7 @@ data class SaleFormState(
     val saleClassification: EggClassification = EggClassification.AA,
     val selectedMethodId: String? = null,
     val quantities: Map<EggClassification, String> = emptyMap(),
+    val credit: Boolean = false,
     val customerName: String = "",
     val saleDateInput: String = "",
     val saleNoteInput: String = "",
@@ -73,6 +74,8 @@ data class SaleUiState(
     val sales: List<ObservedSale> = emptyList(),
     val paidAmountBySaleId: Map<String, Long> = emptyMap(),
     val paymentMethodsBySaleId: Map<String, List<String>> = emptyMap(),
+    val pendingCollections: Set<String> = emptySet(),
+    val balancesAvailable: Boolean = false,
     val reversedSaleReasons: Map<String, String> = emptyMap(),
     val saleReversalEligibility: Map<String, SaleReversalEligibility> = emptyMap(),
     val voidingSaleIds: Set<String> = emptySet(),
@@ -110,6 +113,7 @@ class SaleViewModel @Inject constructor(
                             formState.update { current ->
                                 current.copy(
                                     quantities = emptyMap(),
+                                    credit = false,
                                     customerName = "",
                                     saleNoteInput = "",
                                     isSubmitting = false,
@@ -141,10 +145,11 @@ class SaleViewModel @Inject constructor(
     private val observedPayments = activeUid
         .flatMapLatest { uid ->
             if (uid == null) {
-                flowOf(emptyMap<String, List<ObservedSalePayment>>())
+                flowOf(emptyMap<String, List<ObservedSalePayment>>() to false)
             } else {
                 saleRepository.observeAllSalePayments()
-                    .catch { emit(emptyMap()) }
+                    .map { it to true }
+                    .catch { emit(emptyMap<String, List<ObservedSalePayment>>() to false) }
             }
         }
 
@@ -186,7 +191,9 @@ class SaleViewModel @Inject constructor(
         observedPaymentMethods,
         observedPayments,
         combine(remoteBatchError, reversalSignals) { err, sig -> err to sig },
-    ) { form, salesRes, methodsRes, paymentsBySale, (remoteErr, signals) ->
+    ) { form, salesRes, methodsRes, paymentsResult, (remoteErr, signals) ->
+        val (paymentsBySale, paymentsAvailable) = paymentsResult
+        val balancesAvailable = paymentsAvailable && signals.reversalsResult.second == null
         val methods = methodsRes.first
         val effectiveMethodId = when {
             form.selectedMethodId != null && methods.any { it.id == form.selectedMethodId } -> form.selectedMethodId
@@ -239,13 +246,16 @@ class SaleViewModel @Inject constructor(
             sales = salesRes.first,
             paidAmountBySaleId = activePayments.mapValues { (_, payments) -> payments.sumOf { it.amount } },
             paymentMethodsBySaleId = activePayments.mapValues { (_, payments) ->
-                payments.map { methodNames[it.methodId] ?: it.methodId }.distinct()
+                payments.map { "${methodNames[it.methodId] ?: it.methodId} · ${it.fechaOperativa}" }
             },
+            pendingCollections = paymentsBySale.filterValues { rows -> rows.any { it.isPendingWrite } }.keys,
+            balancesAvailable = balancesAvailable,
             reversedSaleReasons = reversedSaleReasons,
             saleReversalEligibility = eligibilityMap,
             voidingSaleIds = signals.voidingIds,
             canVoid = signals.isAdmin,
-            salesError = remoteErr ?: salesRes.second ?: methodsRes.second ?: signals.reversalsResult.second,
+            salesError = remoteErr ?: salesRes.second ?: methodsRes.second ?: signals.reversalsResult.second
+                ?: if (!paymentsAvailable) "No se pudieron verificar los cobros." else null,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -280,6 +290,8 @@ class SaleViewModel @Inject constructor(
         formState.update { it.copy(quantities = it.quantities + (it.saleClassification to value), saleError = null) }
     }
 
+    fun selectCredit(value: Boolean) = formState.update { it.copy(credit = value, saleError = null) }
+
     fun onCustomerNameChange(value: String) {
         formState.update { it.copy(customerName = value) }
     }
@@ -310,18 +322,22 @@ class SaleViewModel @Inject constructor(
         }
 
         val methodId = state.selectedMethodId ?: currentUi.paymentMethods.firstOrNull()?.id
-        if (methodId.isNullOrBlank() || currentUi.paymentMethods.none { it.id == methodId }) {
+        if (!state.credit && (methodId.isNullOrBlank() || currentUi.paymentMethods.none { it.id == methodId })) {
             formState.update { it.copy(saleError = "Selecciona una forma de pago activa.") }
             return
         }
 
         val sale = runCatching {
             Harvest.validateOperationalDate(parsedDate, session.business.startDate)
+            require(state.customerName.trim().length <= 200) { "El nombre debe tener hasta 200 caracteres." }
+            require(!state.credit || state.customerName.isNotBlank()) { "Indica el cliente de la venta fiada." }
+            val now = clock.instant()
             val lines = state.pricedLines(activePrices)
             require(lines.isNotEmpty()) { "Ingresa una cantidad válida de cubetas (> 0)." }
-            Sale(id = saleId, fechaOperativa = parsedDate, createdAt = clock.instant(), createdBy = session.uid,
+            Sale(id = saleId, fechaOperativa = parsedDate, createdAt = now, createdBy = session.uid,
                 lines = lines, total = lines.fold(0L) { sum, line -> Math.addExact(sum, line.subtotal) },
-                deliveryStatus = DeliveryStatus.PENDING, note = state.saleNoteInput.trim().ifEmpty { null },
+                deliveryStatus = DeliveryStatus.DELIVERED, deliveredBy = session.uid, deliveredAt = now,
+                paymentTerms = if (state.credit) "credit" else "cash", note = state.saleNoteInput.trim().ifEmpty { null },
                 customerName = state.customerName.trim().ifEmpty { null })
         }.getOrElse { error ->
             formState.update { it.copy(saleError = error.message ?: "Venta inválida.") }
@@ -333,7 +349,7 @@ class SaleViewModel @Inject constructor(
         formState.update { it.copy(isSubmitting = true, saleError = null) }
 
         saleRepository.createPendingSaleWithFullPayment(
-            request = SaleWithPaymentRequest(sale, paymentId, methodId),
+            request = SaleWithPaymentRequest(sale, paymentId, methodId.orEmpty()),
             onWriteError = { err ->
                 if (pendingLocalSaleId.value == saleId) {
                     pendingLocalSaleId.value = null
@@ -342,6 +358,17 @@ class SaleViewModel @Inject constructor(
                 remoteBatchError.value = err
             },
         )
+    }
+
+    fun correct(sale: Sale, customer: String, reason: String) {
+        if (!isAdmin.value || customer.isBlank() || reason.isBlank()) return
+        remoteBatchError.value = null
+        saleRepository.correctToCredit(sale, customer, reason) { remoteBatchError.value = it }
+    }
+
+    fun collect(sale: Sale, method: String, date: String) {
+        remoteBatchError.value = null
+        saleRepository.collectCredit(sale, method, date) { remoteBatchError.value = it }
     }
 
     fun markSaleDelivered(saleId: String) {
@@ -381,9 +408,18 @@ class SaleViewModel @Inject constructor(
 
         remoteBatchError.value = null
         voidingSaleIds.update { it + saleId }
+        val payment = eligibility.payment
+        if (payment == null) {
+            reversalRepository.reverseMovement(ReversalTargetCollection.SALES, saleId, session.business.startDate,
+                trimmedReason, { voidingSaleIds.update { it - saleId } }, { err ->
+                    voidingSaleIds.update { it - saleId }
+                    remoteBatchError.value = err
+                })
+            return
+        }
         reversalRepository.reverseSaleWithPayment(
             sale = observed.sale,
-            payment = eligibility.payment,
+            payment = payment,
             businessStartDate = session.business.startDate,
             reason = trimmedReason,
             onSuccess = {

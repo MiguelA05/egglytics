@@ -10,6 +10,7 @@ import com.egglytics.data.repository.ReversalRepository
 import com.egglytics.data.repository.SaleRepository
 import com.egglytics.data.repository.SessionState
 import com.egglytics.data.repository.SubmissionReceipt
+import com.egglytics.data.repository.SubmissionKind
 import com.egglytics.data.repository.SubmissionReceiptStore
 import com.egglytics.data.repository.SubmissionReconciler
 import com.egglytics.data.repository.SubmissionSyncStatus
@@ -149,7 +150,7 @@ class HomeViewModel @Inject constructor(
         }
         val pendingSales = sales.count {
             it.isPendingWrite &&
-                (it.sale.fechaOperativa == today || it.sale.deliveryStatus == DeliveryStatus.PENDING)
+                (it.sale.fechaOperativa == today || it.sale.paymentTerms == "credit" || it.sale.deliveryStatus == DeliveryStatus.PENDING)
         }
         val reversalsIncomplete = reversalErr != null
         val syncNotices = receipts.filter {
@@ -157,7 +158,8 @@ class HomeViewModel @Inject constructor(
         }
         HomeUiState(
             summary = summary,
-            pendingSyncCount = pendingHarvests + pendingSales + reversals.count { it.isPendingWrite },
+            pendingSyncCount = pendingHarvests + pendingSales + reversals.count { it.isPendingWrite } +
+                receipts.count { it.kind == SubmissionKind.CREDIT_COLLECTION && it.status == SubmissionSyncStatus.PENDING },
             syncNotices = syncNotices,
             isReconciling = reconciling,
             harvestsIncomplete = harvestErr != null || reversalsIncomplete,

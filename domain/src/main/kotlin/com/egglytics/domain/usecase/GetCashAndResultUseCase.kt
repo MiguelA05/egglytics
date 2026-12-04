@@ -51,6 +51,7 @@ data class ApproximateResultSummary(
 data class CashAndResultSummary(
     val balancesByMethod: List<CashMethodBalance>,
     val totalCashBalance: Long,
+    val receivable: Long = 0L,
     val resultSummary: ApproximateResultSummary,
 )
 
@@ -97,6 +98,7 @@ class GetCashAndResultUseCase {
 
         return CashAndResultSummary(
             balancesByMethod = methodBalances,
+            receivable = receivables(inputs.sales, activePayments).amount,
             totalCashBalance = methodBalances.sumOf { it.balance },
             resultSummary = resultSummary,
         )

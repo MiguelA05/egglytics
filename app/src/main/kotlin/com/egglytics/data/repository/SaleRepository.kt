@@ -41,6 +41,10 @@ interface SaleRepository {
         onWriteError: (String) -> Unit,
     )
 
+    fun correctToCredit(sale: Sale, customer: String, reason: String, onError: (String) -> Unit)
+
+    fun collectCredit(sale: Sale, method: String, date: String, onError: (String) -> Unit)
+
     fun markDelivered(
         saleId: String,
         onWriteError: (String) -> Unit,

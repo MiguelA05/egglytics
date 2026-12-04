@@ -83,10 +83,11 @@ internal fun EgglyticsApp(
                     sessionViewModel::navigateHome,
                 )
 
-                AppDestination.SALES -> SaleRoute(
+                AppDestination.RECEIVABLES, AppDestination.SALES -> SaleRoute(
                     session,
                     saleViewModel,
                     stock.available,
+                    sessionUi.destination == AppDestination.RECEIVABLES,
                     sessionUi.catalog,
                     { sessionViewModel.navigateTo(AppDestination.SETTINGS) },
                     sessionViewModel::navigateHome,

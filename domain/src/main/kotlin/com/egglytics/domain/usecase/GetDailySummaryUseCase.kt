@@ -15,6 +15,8 @@ data class DailySummary(
     val discardedEggs: Long = 0L,
     val totalSold: Long = 0L,
     val totalCollected: Long = 0L,
+    val creditBuckets: Long = 0L,
+    val receivable: Long = 0L,
     val pendingDeliveryBuckets: Long = 0L,
 )
 
@@ -52,6 +54,10 @@ class GetDailySummaryUseCase {
         }
 
         var totalSold = 0L
+        val outstanding = receivables(
+            sales.filter { it.id !in reversedSaleIds },
+            payments.filter { it.id !in reversedPaymentIds },
+        )
         var pendingDeliveryBuckets = 0L
         sales.forEach { sale ->
             if (sale.id !in reversedSaleIds) {
@@ -80,6 +86,8 @@ class GetDailySummaryUseCase {
             totalSold = totalSold,
             totalCollected = totalCollected,
             pendingDeliveryBuckets = pendingDeliveryBuckets,
+            creditBuckets = outstanding.buckets,
+            receivable = outstanding.amount,
         )
     }
 }

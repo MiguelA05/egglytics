@@ -293,9 +293,11 @@ Las acciones frecuentes deben quedar a uno o dos toques desde Inicio y los formu
 1. Seleccionar o crear cliente, o dejarlo vacío (la venta debe quedar pagada completa, R-08).
 2. Agregar líneas: clasificación, cubetas enteras (mínimo 1) y precio por cubeta, precargado del precio vigente en la `fechaOperativa` de la venta (R-04) y editable. Una clasificación sin precio vigente no se puede agregar.
 3. Ver total y equivalencia en huevos (cubetas por 30).
-4. Marcar la entrega como completada o pendiente.
-5. Registrar lo recibido y la forma de pago; se muestra el saldo pendiente.
-6. Confirmar: el saldo de huevos y el saldo del cliente se actualizan.
+4. Elegir **De contado** (predeterminado) o **Fiada**. Las ventas nuevas se consideran entregadas al guardarlas. Las ventas anteriores conservan su estado de entrega.
+5. Para contado, elegir el medio de pago. Para fiado, identificar al comprador. Ambas modalidades descuentan los huevos una sola vez. La venta fiada queda por cobrar y el contado registra un cobro completo.
+6. Para cobrar un fiado completo, abrir **Cubetas fiadas** en Inicio o **Por cobrar** en el historial de ventas. Registrar el medio y la fecha efectiva del cobro. La caja incluye el ingreso en esa fecha, incluso cuando el mes del cobro difiere del mes de venta.
+
+Un administrador puede corregir a fiada una venta de contado de esta versión. La corrección registra el motivo, anula el cobro original y conserva la venta. Si se hizo un cierre previo, debe revisarse la diferencia. Los abonos parciales y su distribución entre deudas descritos en R-07 corresponden a una ampliación posterior.
 
 Validaciones: cubetas enteras mayores a 0, precio mayor a 0, un pago nunca mayor al total, aviso si la venta deja el disponible de una clasificación en negativo (se permite guardar y queda alerta).
 

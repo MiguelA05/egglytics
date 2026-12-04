@@ -96,6 +96,7 @@ fun CashScreen(
                         item {
                             BalanceHighlight("Saldo total de caja", money(summary.totalCashBalance))
                         }
+                        item { CashLine("Ventas por cobrar", money(summary.receivable)) }
                         item { Text("Por forma de pago", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) }
                         if (summary.balancesByMethod.isEmpty()) item { Text("Sin formas de pago registradas.") }
                         items(summary.balancesByMethod, key = { it.method.id }) { account ->

@@ -138,8 +138,9 @@ class FirebaseSaleRepository @Inject constructor(
         val sale = request.sale
         if (uid != sale.createdBy) return onWriteError("La sesión cambió. Vuelve a registrar la venta.")
         val now = sale.createdAt
-        val payment = Payment.forFullSalePayment(
-            id = request.paymentId,
+        val credit = sale.paymentTerms == "credit"
+        val payment = if (credit) null else Payment.forFullSalePayment(
+            id = if (sale.paymentTerms == "cash") "cash_${sale.id}" else request.paymentId,
             sale = sale,
             methodId = request.methodId,
         )
@@ -167,13 +168,16 @@ class FirebaseSaleRepository @Inject constructor(
             "total" to sale.total,
             "deliveryStatus" to sale.deliveryStatus.firestoreValue,
         )
+        sale.paymentTerms?.let { salePayload["paymentTerms"] = it }
+        sale.deliveredAt?.let { salePayload["deliveredAt"] = Timestamp(Date.from(it)) }
+        sale.deliveredBy?.let { salePayload["deliveredBy"] = it }
         if (!sale.note.isNullOrBlank()) {
             salePayload["note"] = sale.note.orEmpty()
         }
 
         sale.customerName?.let { salePayload["customerName"] = it }
 
-        val paymentPayload = hashMapOf<String, Any>(
+        val paymentPayload = payment?.let { hashMapOf<String, Any>(
             "fechaOperativa" to fechaStr,
             "createdAt" to createdAtTs,
             "syncedAt" to FieldValue.serverTimestamp(),
@@ -182,10 +186,7 @@ class FirebaseSaleRepository @Inject constructor(
             "amount" to payment.amount,
             "methodId" to payment.methodId,
             "type" to payment.type.code,
-        )
-        if (!payment.note.isNullOrBlank()) {
-            paymentPayload["note"] = payment.note.orEmpty()
-        }
+        ) }
 
         val summaryText = "Venta $fechaStr · " + sale.lines.joinToString { "${it.classification}: ${it.buckets} cubetas" } + " (${sale.total})"
         receiptStore.upsert(
@@ -193,9 +194,9 @@ class FirebaseSaleRepository @Inject constructor(
                 submissionId = sale.id,
                 uid = uid,
                 businessId = BuildConfig.BUSINESS_ID,
-                kind = SubmissionKind.SALE_WITH_PAYMENT,
+                kind = if (credit) SubmissionKind.CREDIT_SALE else SubmissionKind.SALE_WITH_PAYMENT,
                 primaryDocId = sale.id,
-                secondaryDocId = payment.id,
+                secondaryDocId = payment?.id,
                 fechaOperativa = sale.fechaOperativa,
                 summaryText = summaryText,
                 createdAtEpochMs = now.toEpochMilli(),
@@ -206,9 +207,9 @@ class FirebaseSaleRepository @Inject constructor(
         val businessRef = firestore.collection("businesses").document(BuildConfig.BUSINESS_ID)
         val batch = firestore.batch()
         batch.set(businessRef.collection("sales").document(sale.id), salePayload)
-        batch.set(businessRef.collection("payments").document(payment.id), paymentPayload)
+        if (payment != null && paymentPayload != null) batch.set(businessRef.collection("payments").document(payment.id), paymentPayload)
         batch.commit()
-            .confirmWith(confirmations, "Venta y cobro registrados por ${sale.total} COP.")
+            .confirmWith(confirmations, if (credit) "Venta fiada registrada. Por cobrar: ${sale.total} COP." else "Venta y cobro registrados por ${sale.total} COP.")
             .addOnSuccessListener {
                 receiptStore.updateStatus(
                     uid = uid,
@@ -228,6 +229,47 @@ class FirebaseSaleRepository @Inject constructor(
                     statusDetail = message,
                 )
                 onWriteError(message)
+            }
+    }
+
+    override fun correctToCredit(sale: Sale, customer: String, reason: String, onError: (String) -> Unit) {
+        val uid = auth.currentUser?.uid ?: return onError("Inicia sesión nuevamente.")
+        val business = firestore.collection("businesses").document(BuildConfig.BUSINESS_ID)
+        val paymentId = "cash_" + sale.id
+        val batch = firestore.batch()
+        batch.update(business.collection("sales").document(sale.id), mapOf("paymentTerms" to "credit", "customerName" to customer.trim()))
+        batch.set(business.collection("reversals").document("rev_payment_" + paymentId), mapOf(
+            "targetCollection" to "payments", "targetId" to paymentId, "reason" to reason.trim(),
+            "fechaOperativa" to OperationalDate.today(clock).toString(), "createdBy" to uid,
+            "createdAt" to Timestamp(Date.from(clock.instant())), "syncedAt" to FieldValue.serverTimestamp()))
+        batch.commit().confirmWith(confirmations, "Venta corregida a fiada. Cobro original anulado.")
+            .addOnFailureListener { onError(it.localizedMessage ?: "No se pudo corregir la venta.") }
+    }
+
+    override fun collectCredit(sale: Sale, method: String, date: String, onError: (String) -> Unit) {
+        val uid = auth.currentUser?.uid ?: return onError("Inicia sesión nuevamente.")
+        val day = runCatching { OperationalDate.parse(date) }.getOrNull()
+        if (day == null || day < sale.fechaOperativa || day > OperationalDate.today(clock)) {
+            return onError("El cobro debe fecharse entre la venta y hoy.")
+        }
+        val business = firestore.collection("businesses").document(BuildConfig.BUSINESS_ID)
+        val id = "credit_" + sale.id
+        val now = clock.instant()
+        val receipt = SubmissionReceipt(submissionId = id, uid = uid, businessId = BuildConfig.BUSINESS_ID,
+            kind = SubmissionKind.CREDIT_COLLECTION, primaryDocId = id, secondaryDocId = null,
+            fechaOperativa = day, summaryText = "Cobro a ${sale.customerName} · ${sale.total} COP",
+            createdAtEpochMs = now.toEpochMilli(), status = SubmissionSyncStatus.PENDING)
+        receiptStore.upsert(receipt)
+        business.collection("payments").document(id).set(mapOf(
+            "fechaOperativa" to date, "createdAt" to Timestamp(Date.from(now)),
+            "syncedAt" to FieldValue.serverTimestamp(), "createdBy" to uid, "saleId" to sale.id,
+            "amount" to sale.total, "methodId" to method, "type" to "payment"))
+            .confirmWith(confirmations, "Cobro registrado por ${sale.total} COP.")
+            .addOnSuccessListener { receiptStore.updateStatus(uid, BuildConfig.BUSINESS_ID, id, SubmissionSyncStatus.CONFIRMED, null) }
+            .addOnFailureListener { ex ->
+                val message = ex.localizedMessage ?: "No se pudo registrar el cobro."
+                receiptStore.updateStatus(uid, BuildConfig.BUSINESS_ID, id, SubmissionSyncStatus.REJECTED, message)
+                onError(message)
             }
     }
 
@@ -306,6 +348,7 @@ private fun DocumentSnapshot.toSaleOrNull(): Sale? {
             deliveredAt = getTimestamp("deliveredAt")?.toDate()?.toInstant(),
             deliveredBy = getString("deliveredBy"),
             customerName = getString("customerName"),
+            paymentTerms = getString("paymentTerms"),
             note = getString("note"),
         )
     }.getOrNull()

@@ -17,7 +17,7 @@ data class SaleReversalValidationRequest(
 )
 
 sealed interface SaleReversalEligibility {
-    data class Allowed(val payment: Payment) : SaleReversalEligibility
+    data class Allowed(val payment: Payment?) : SaleReversalEligibility
     data class Blocked(val reason: String) : SaleReversalEligibility
 }
 
@@ -38,27 +38,32 @@ class ValidateSaleReversalUseCase {
         val blockedReason = when {
             request.sale.id in reversedSaleIds -> "La venta ya se encuentra anulada."
             request.saleIsPendingWrite -> "Espera a que la venta termine de sincronizarse."
-            request.sale.deliveryStatus != DeliveryStatus.PENDING ->
+            request.sale.paymentTerms == null && request.sale.deliveryStatus != DeliveryStatus.PENDING ->
                 "No se puede anular una venta ya entregada."
             request.hasActiveReturns -> "No se puede anular: la venta tiene devoluciones registradas."
+            else -> paymentBlockReason(request, activePayments)
+        }
+        return if (blockedReason != null) {
+            SaleReversalEligibility.Blocked(blockedReason)
+        } else {
+            SaleReversalEligibility.Allowed(activePayments.singleOrNull())
+        }
+    }
+
+    private fun paymentBlockReason(request: SaleReversalValidationRequest, activePayments: List<Payment>): String? =
+        when {
             activePayments.any { it.type != PaymentType.PAYMENT } ->
                 "No se puede anular: la venta tiene reembolsos registrados."
-            activePayments.isEmpty() ->
+            activePayments.isEmpty() && request.sale.paymentTerms != "credit" ->
                 "Este flujo solo permite anular ventas con un único cobro completo."
             activePayments.size > 1 ->
                 "No se puede anular: la venta tiene varios pagos registrados."
-            activePayments.single().id in request.pendingPaymentIds ->
+            activePayments.singleOrNull()?.id in request.pendingPaymentIds ->
                 "Espera a que el pago termine de sincronizarse."
-            activePayments.single().amount != request.sale.total ->
+            activePayments.isNotEmpty() && activePayments.single().amount != request.sale.total ->
                 "No se puede anular: el cobro (${activePayments.single().amount}) " +
                     "no coincide con el total (${request.sale.total})."
             else -> null
         }
 
-        return if (blockedReason != null) {
-            SaleReversalEligibility.Blocked(blockedReason)
-        } else {
-            SaleReversalEligibility.Allowed(activePayments.single())
-        }
-    }
 }

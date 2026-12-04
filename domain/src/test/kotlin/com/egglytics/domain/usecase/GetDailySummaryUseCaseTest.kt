@@ -22,6 +22,32 @@ class GetDailySummaryUseCaseTest {
     private val now = Instant.parse("2026-11-21T15:00:00Z")
 
     @Test
+    fun `sale and collection in different months enter cash only on collection day`() {
+        val saleDay = LocalDate.of(2026, 12, 31)
+        val collectionDay = saleDay.plusDays(1)
+        val sale = Sale("s1", saleDay, now, "op", listOf(SaleLine.create(EggClassification.AA, 3, 18000)),
+            54000, DeliveryStatus.DELIVERED, now, "op", customerName = "Ana", paymentTerms = "credit")
+        val paid = Payment.forFullSalePayment("credit_s1", sale, "nequi").copy(fechaOperativa = collectionDay)
+        val open = useCase(saleDay, emptyList(), listOf(sale), emptyList())
+        assertEquals(3L, open.creditBuckets)
+        assertEquals(54000L, open.receivable)
+        assertEquals(0L, open.totalCollected)
+        val settled = useCase(collectionDay, emptyList(), listOf(sale), listOf(paid))
+        assertEquals(0L, settled.totalSold)
+        assertEquals(54000L, settled.totalCollected)
+        assertEquals(0L, settled.receivable)
+        val request = CashAndResultRequest(methods = emptyList(), sales = listOf(sale),
+            payments = listOf(paid), periodStart = saleDay, periodEnd = saleDay)
+        val december = GetCashAndResultUseCase()(request).resultSummary
+        val januaryRequest = request.copy(periodStart = collectionDay, periodEnd = collectionDay)
+        val january = GetCashAndResultUseCase()(januaryRequest).resultSummary
+        assertEquals(54000L, december.netSales)
+        assertEquals(0L, december.collected)
+        assertEquals(0L, january.netSales)
+        assertEquals(54000L, january.collected)
+    }
+
+    @Test
     fun `summarizes today harvests, sales and payments while filtering out other days`() {
         val todayHarvest = Harvest(
             id = "h_today",

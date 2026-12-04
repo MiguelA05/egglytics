@@ -171,7 +171,8 @@ class FirebaseReversalRepository @Inject constructor(
         val today = OperationalDate.today(clock)
         Harvest.validateOperationalDate(today, businessStartDate)
         val now = Instant.now(clock)
-        val reversalId = "rev_${targetCollection.firestoreValue}_$targetId"
+        val reversalId = if (targetCollection == ReversalTargetCollection.SALES) Reversal.saleReversalId(targetId)
+            else "rev_${targetCollection.firestoreValue}_$targetId"
         val payload = reversalPayload(
             fechaOperativa = today,
             createdAt = now,

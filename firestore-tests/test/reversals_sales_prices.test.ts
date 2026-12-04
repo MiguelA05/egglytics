@@ -196,6 +196,59 @@ describe("Task 3b-1: Firestore rules (prices, sales, reversals)", () => {
     });
   });
 
+  it("records a credit sale without cash, accepts one later full collection and enforces atomic voids", async () => {
+    const db = testEnv.authenticatedContext(ADMIN_UID).firestore();
+    const path = (collection: string, id: string) => doc(db, `businesses/${BUSINESS_ID}/${collection}/${id}`);
+    await testEnv.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), `businesses/${BUSINESS_ID}/paymentMethods/cash`), {active: true});
+    });
+    const now = Timestamp.now();
+    const sale = baseSale({paymentTerms: "credit", customerName: "Ana", createdBy: ADMIN_UID,
+      createdAt: now, deliveredAt: now, deliveredBy: ADMIN_UID, deliveryStatus: "delivered"});
+    await assertFails(setDoc(path("sales","bad"), {...sale, customerName: ""}));
+    await assertSucceeds(setDoc(path("sales","test_credit"), sale));
+    const payment = {saleId: "test_credit", createdBy: ADMIN_UID, createdAt: now, syncedAt: serverTimestamp(),
+      fechaOperativa: "2026-12-01", methodId: "cash", amount: 36000, type: "payment"};
+    const pay = path("payments","credit_test_credit");
+    await assertFails(setDoc(pay, {...payment, amount: 1}));
+    await assertFails(setDoc(path("payments","second_id"), payment));
+    await assertSucceeds(setDoc(pay, payment));
+    await assertFails(setDoc(pay, payment));
+    const reversal = baseReversal({targetCollection: "sales", targetId: "test_credit"});
+    const rev = path("reversals","rev_sale_test_credit");
+    await assertFails(setDoc(rev,reversal));
+    const batch = writeBatch(db);
+    batch.set(rev,reversal);
+    batch.set(path("reversals","rev_payment_credit_test_credit"),baseReversal({targetId:"credit_test_credit"}));
+    await assertSucceeds(batch.commit());
+  });
+
+  it("corrects cash to credit only with the original collection reversal, then collects exactly once", async () => {
+    const db = testEnv.authenticatedContext(ADMIN_UID).firestore();
+    const path = (collection: string, id: string) => doc(db, `businesses/${BUSINESS_ID}/${collection}/${id}`);
+    await testEnv.withSecurityRulesDisabled(async ctx => {
+      await setDoc(doc(ctx.firestore(), `businesses/${BUSINESS_ID}/paymentMethods/cash`), {active: true});
+    });
+    const now = Timestamp.now();
+    const sale = path("sales", "counter");
+    const original = writeBatch(db);
+    original.set(sale, baseSale({paymentTerms: "cash", deliveryStatus: "delivered", createdAt: now,
+      deliveredAt: now, deliveredBy: ADMIN_UID, createdBy: ADMIN_UID}));
+    const payment = {saleId: "counter", createdAt: now, syncedAt: serverTimestamp(), createdBy: ADMIN_UID,
+      fechaOperativa: "2026-11-18", methodId: "cash", amount: 36000, type: "payment"};
+    original.set(path("payments", "cash_counter"), payment);
+    await assertSucceeds(original.commit());
+    const changes = {paymentTerms: "credit", customerName: "Ana"};
+    await assertFails(updateDoc(sale, changes));
+    const correction = writeBatch(db);
+    correction.update(sale, changes);
+    correction.set(path("reversals", "rev_payment_cash_counter"), baseReversal({targetId: "cash_counter"}));
+    await assertSucceeds(correction.commit());
+    const collection = path("payments", "credit_counter");
+    await assertSucceeds(setDoc(collection, {...payment, fechaOperativa: "2026-12-01"}));
+    await assertFails(setDoc(collection, payment));
+  });
+
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await seedTestData();

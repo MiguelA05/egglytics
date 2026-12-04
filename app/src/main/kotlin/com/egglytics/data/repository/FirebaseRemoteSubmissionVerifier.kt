@@ -17,7 +17,8 @@ class FirebaseRemoteSubmissionVerifier @Inject constructor(
         val businessRef = firestore.collection("businesses").document(receipt.businessId)
         val primaryRef = when (receipt.kind) {
             SubmissionKind.HARVEST -> businessRef.collection("harvests").document(receipt.primaryDocId)
-            SubmissionKind.SALE_WITH_PAYMENT -> businessRef.collection("sales").document(receipt.primaryDocId)
+            SubmissionKind.CREDIT_COLLECTION -> businessRef.collection("payments").document(receipt.primaryDocId)
+            SubmissionKind.CREDIT_SALE, SubmissionKind.SALE_WITH_PAYMENT -> businessRef.collection("sales").document(receipt.primaryDocId)
             SubmissionKind.FEED_PURCHASE -> businessRef.collection("feedPurchases").document(receipt.primaryDocId)
             SubmissionKind.FEED_DEPLETION -> businessRef.collection("feedDepletions").document(receipt.primaryDocId)
             SubmissionKind.FEED_LOSS -> businessRef.collection("feedLosses").document(receipt.primaryDocId)
@@ -63,6 +64,10 @@ class FirebaseRemoteSubmissionVerifier @Inject constructor(
         } else {
             secondarySnap != null && secondarySnap.exists() && !secondarySnap.metadata.hasPendingWrites()
         }
+        if (primaryConfirmed && receipt.kind == SubmissionKind.CREDIT_COLLECTION &&
+            primarySnap?.getString("createdBy") != receipt.uid) {
+            return RemoteVerificationOutcome.Unconfirmed("Otro usuario registró el cobro de esta venta.")
+        }
         if (primaryConfirmed && secondaryConfirmed) {
             return RemoteVerificationOutcome.Confirmed
         }
@@ -84,7 +89,7 @@ class FirebaseRemoteSubmissionVerifier @Inject constructor(
                 "Falta en el servidor la venta (${receipt.primaryDocId})"
             receipt.kind == SubmissionKind.SALE_WITH_PAYMENT && !secondaryExists ->
                 "Falta en el servidor el pago (${receipt.secondaryDocId})"
-            else -> "Falta en el servidor la recolección (${receipt.primaryDocId})"
+            else -> "Falta en el servidor el registro (${receipt.primaryDocId})"
         }
 
         return RemoteVerificationOutcome.Unconfirmed(

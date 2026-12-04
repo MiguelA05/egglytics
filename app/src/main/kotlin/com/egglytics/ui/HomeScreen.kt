@@ -82,6 +82,7 @@ internal fun HomeRoute(
         homeState = homeUi,
         stock = stock,
         onOpenHarvests = { navigateTo(AppDestination.HARVESTS) },
+        onReceivables = { navigateTo(AppDestination.RECEIVABLES) },
         onOpenSales = { navigateTo(AppDestination.SALES) },
         onOpenFeed = { navigateTo(AppDestination.FEED) },
         onOpenExpenses = { navigateTo(AppDestination.EXPENSES) },
@@ -103,6 +104,7 @@ fun HomeScreen(
     homeState: HomeUiState,
     stock: EggStockState,
     onOpenHarvests: () -> Unit,
+    onReceivables: () -> Unit,
     onOpenSales: () -> Unit,
     onOpenFeed: () -> Unit,
     onOpenExpenses: () -> Unit,
@@ -221,7 +223,13 @@ fun HomeScreen(
                             Text("Huevos vendidos hoy: " + stock.soldToday.entries.joinToString(" · ") { "${it.key}: ${it.value}" })
                         }
                         if ((stock.available ?: 0) < 0) Text("Saldo negativo: revisa ventas y recolecciones.", color = egglyticsColors.error)
-                        Metric("Cubetas por entregar · Acumulado", if (homeState.salesIncomplete) "Incompleto" else numbers.format(summary.pendingDeliveryBuckets))
+                        TextButton(onClick = onReceivables) {
+                            val incomplete = homeState.salesIncomplete || homeState.paymentsIncomplete
+                            Column {
+                                Metric("Cubetas fiadas", if (incomplete) "Incompleto" else numbers.format(summary.creditBuckets))
+                                Text(if (incomplete) "Saldo por verificar" else "Por cobrar: ${numbers.format(summary.receivable)} COP")
+                            }
+                        }
                         if (homeState.pendingSyncCount > 0) {
                             Text("Movimientos pendientes de sincronización: ${homeState.pendingSyncCount}",
                                 color = egglyticsColors.onSecondaryContainer, style = MaterialTheme.typography.bodyMedium)
@@ -246,7 +254,7 @@ fun HomeScreen(
                         onOpenDestination = {
                             when (notice.kind) {
                                 SubmissionKind.HARVEST -> onOpenHarvests()
-                                SubmissionKind.SALE_WITH_PAYMENT -> onOpenSales()
+                                SubmissionKind.CREDIT_SALE, SubmissionKind.CREDIT_COLLECTION, SubmissionKind.SALE_WITH_PAYMENT -> onOpenSales()
                                 SubmissionKind.FEED_PURCHASE,
                                 SubmissionKind.FEED_DEPLETION,
                                 SubmissionKind.FEED_LOSS,
@@ -338,6 +346,8 @@ private fun SyncNoticeCard(
 ) {
     val kindLabel = when (notice.kind) {
         SubmissionKind.HARVEST -> "Recolección"
+        SubmissionKind.CREDIT_SALE -> "Venta fiada"
+        SubmissionKind.CREDIT_COLLECTION -> "Cobro de fiado"
         SubmissionKind.SALE_WITH_PAYMENT -> "Venta + pago"
         SubmissionKind.FEED_PURCHASE -> "Compra de alimento"
         SubmissionKind.FEED_DEPLETION -> "Agotamiento de alimento"
@@ -353,7 +363,7 @@ private fun SyncNoticeCard(
     }
     val destinationLabel = when (notice.kind) {
         SubmissionKind.HARVEST -> "Ir a Recolección"
-        SubmissionKind.SALE_WITH_PAYMENT -> "Ir a Ventas"
+        SubmissionKind.CREDIT_SALE, SubmissionKind.CREDIT_COLLECTION, SubmissionKind.SALE_WITH_PAYMENT -> "Ir a Ventas"
         SubmissionKind.FEED_PURCHASE,
         SubmissionKind.FEED_DEPLETION,
         SubmissionKind.FEED_LOSS,

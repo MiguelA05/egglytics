@@ -236,6 +236,27 @@ service cloud.firestore {
           && request.resource.data.discarded >= 0;
       }
 
+      function salePath(b, s) {
+        return /databases/$(database)/documents/businesses/$(b)/sales/$(s);
+      }
+      function payPath(b, p) {
+        return /databases/$(database)/documents/businesses/$(b)/payments/$(p);
+      }
+      function revPath(b, r) {
+        return /databases/$(database)/documents/businesses/$(b)/reversals/$(r);
+      }
+      function pairedSaleReversal(s, reversalId) {
+        let terms = get(salePath(b,s)).data.get('paymentTerms', '');
+        let p = (terms == 'credit' ? 'credit_' : 'cash_') + s;
+        return terms == '' || (reversalId == 'rev_sale_' + s && (!existsAfter(payPath(b,p)) ||
+          getAfter(revPath(b, 'rev_payment_' + p)).data.targetId == p));
+      }
+      function pairedPaymentReversal(p) {
+        let s = get(payPath(b,p)).data.get('saleId','');
+        return !(p.matches('^(credit_|cash_).*')) || (s != '' &&
+            (existsAfter(revPath(b,'rev_sale_' + s)) ||
+             (p == 'cash_' + s && getAfter(salePath(b,s)).data.paymentTerms == 'credit')));
+      }
       match /reversals/{id} {
         allow read: if isActive(b);
         allow create: if isAdmin(b) && validMovement(b)
@@ -247,6 +268,14 @@ service cloud.firestore {
           && request.resource.data.targetCollection in ['openingBalances', 'harvests', 'sales',
                'payments', 'saleReturns', 'eggOutflows', 'feedPurchases', 'feedDepletions',
                'feedLosses', 'expenses', 'withdrawals']
+          && (request.resource.data.targetCollection != 'payments' ||
+             !request.resource.data.targetId.matches('^(credit_|cash_).*') ||
+             (id == 'rev_payment_' + request.resource.data.targetId && pairedPaymentReversal(request.resource.data.targetId)))
+          && (request.resource.data.targetCollection != 'sales' || pairedSaleReversal(request.resource.data.targetId,id))
+          && (!id.matches('^rev_sale_.*') || (request.resource.data.targetCollection == 'sales'
+              && id == 'rev_sale_' + request.resource.data.targetId))
+          && (!id.matches('^rev_payment_(credit_|cash_).*') || (request.resource.data.targetCollection == 'payments'
+              && id == 'rev_payment_' + request.resource.data.targetId))
           && request.resource.data.targetId is string
           && request.resource.data.targetId.size() > 0
           && !request.resource.data.targetId.matches('.*[/].*')
@@ -258,7 +287,12 @@ service cloud.firestore {
         allow create: if validMovement(b)
           && request.resource.data.keys().hasOnly([
                'fechaOperativa', 'createdAt', 'syncedAt', 'createdBy', 'note',
-               'customerId', 'lines', 'customerName', 'total', 'deliveryStatus', 'deliveredAt', 'deliveredBy'])
+               'customerId', 'lines', 'customerName', 'total', 'deliveryStatus', 'deliveredAt', 'deliveredBy','paymentTerms'])
+          && (!('paymentTerms' in request.resource.data) ||
+              (request.resource.data.deliveryStatus == 'delivered' &&
+              ((request.resource.data.paymentTerms == 'credit' && shortText(request.resource.data.customerName,200))
+              || (request.resource.data.paymentTerms == 'cash' &&
+                  getAfter(payPath(b,'cash_' + id)).data.saleId == id))))
           && request.resource.data.lines is list
           && request.resource.data.lines.size() > 0
           && request.resource.data.total is int
@@ -272,6 +306,11 @@ service cloud.firestore {
               && request.resource.data.deliveredAt == request.resource.data.createdAt
               && request.resource.data.deliveredBy == request.auth.uid)
           );
+        allow update: if isAdmin(b) && resource.data.get('paymentTerms','') == 'cash'
+          && request.resource.data.paymentTerms == 'credit' && shortText(request.resource.data.customerName,200)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentTerms','customerName'])
+          && !existsAfter(revPath(b,'rev_sale_' + id))
+          && getAfter(revPath(b,'rev_payment_cash_' + id)).data.targetId == 'cash_' + id;
         allow update: if isOperator(b)
           && resource.data.deliveryStatus == 'pending'
           && request.resource.data.deliveryStatus == 'delivered'
@@ -310,7 +349,18 @@ service cloud.firestore {
           && request.resource.data.type in ['payment', 'refund', 'overpayment_refund']
           && ((request.resource.data.get('saleId', null) is string)
               != (request.resource.data.get('openingDebtId', null) is string))
-          && validPaymentByType(request.resource.data);
+          && (!id.matches('^(credit_|cash_).*') || (request.resource.data.type == 'payment' && 'saleId' in request.resource.data))
+          && validPaymentByType(request.resource.data)
+          && (request.resource.data.type != 'payment' || !('saleId' in request.resource.data) ||
+              validSalePayment(request.resource.data));
+        function validSalePayment(d) {
+          let path = salePath(b,d.saleId);
+          let terms = existsAfter(path) ? getAfter(path).data.get('paymentTerms','') : '';
+          return (terms == '' && !id.matches('^(credit_|cash_).*')) || (terms != '' && id == (terms == 'credit' ? 'credit_' : 'cash_') + d.saleId
+            && d.amount == getAfter(path).data.total && d.fechaOperativa >= getAfter(path).data.fechaOperativa
+            && !existsAfter(revPath(b,'rev_sale_' + d.saleId))
+            && get(/databases/$(database)/documents/businesses/$(b)/paymentMethods/$(d.methodId)).data.active == true);
+        }
       }
 
       // PROVISIONAL: sustituir en la Tarea 3b

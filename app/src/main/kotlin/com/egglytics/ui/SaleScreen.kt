@@ -39,6 +39,7 @@ internal fun SaleRoute(
     session: SessionState.Authenticated,
     saleViewModel: SaleViewModel,
     available: Long?,
+    receivables: Boolean,
     catalog: List<Price>,
     configurePayments: () -> Unit,
     onBack: () -> Unit,
@@ -67,7 +68,11 @@ internal fun SaleRoute(
         onSubmitSale = {
             saleViewModel.submitSale(session, activePrices)
         },
-        onMarkSaleDelivered = saleViewModel::markSaleDelivered,
+        receivables = receivables,
+        onCredit = saleViewModel::selectCredit,
+        onCollect = saleViewModel::collect,
+        onCorrect = saleViewModel::correct,
+        onLegacyDelivery = saleViewModel::markSaleDelivered,
         onVoidSale = { item, reason ->
             saleViewModel.voidSale(session, item, reason)
         },
@@ -91,7 +96,11 @@ fun SaleScreen(
     onCustomerNameChange: (String) -> Unit,
     onSaleNoteChange: (String) -> Unit,
     onSubmitSale: () -> Unit,
-    onMarkSaleDelivered: (String) -> Unit,
+    receivables: Boolean,
+    onCredit: (Boolean) -> Unit,
+    onCollect: (com.egglytics.domain.model.Sale, String, String) -> Unit,
+    onCorrect: (com.egglytics.domain.model.Sale, String, String) -> Unit,
+    onLegacyDelivery: (String) -> Unit,
     onVoidSale: (ObservedSale, String) -> Unit,
 ) {
     val form = state.form
@@ -104,13 +113,43 @@ fun SaleScreen(
     val lines = preview.getOrDefault(emptyList())
     val total = runCatching { lines.takeIf { it.isNotEmpty() }?.fold(0L) { sum, line -> Math.addExact(sum, line.subtotal) } }.getOrNull()
     val method = state.paymentMethods.find { it.id == form.selectedMethodId }
-    var history by rememberSaveable { mutableStateOf(false) }
+    var history by rememberSaveable { mutableStateOf(receivables) }
+    var onlyCredit by rememberSaveable { mutableStateOf(receivables) }
+    var collecting by remember { mutableStateOf<ObservedSale?>(null) }
+    var correcting by remember { mutableStateOf<ObservedSale?>(null) }
+    correcting?.let { item ->
+        var customer by rememberSaveable(item.sale.id) { mutableStateOf(item.sale.customerName.orEmpty()) }
+        var reason by rememberSaveable(item.sale.id) { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { correcting = null }, title = { Text("Corregir venta a fiada") },
+            text = { Column {
+                Text("Se descontará el cobro original de ${numbers.format(item.sale.total)} $currency. Si ya cerraste esa fecha, revisa la diferencia en caja.")
+                OutlinedTextField(customer, { customer = it }, label = { Text("Cliente") })
+                OutlinedTextField(reason, { reason = it }, label = { Text("Motivo de la corrección") })
+            } }, confirmButton = { TextButton(enabled = customer.isNotBlank() && reason.isNotBlank(), onClick = {
+                onCorrect(item.sale, customer, reason); correcting = null
+            }) { Text("Corregir") } }, dismissButton = { TextButton(onClick = { correcting = null }) { Text("Cancelar") } })
+    }
+    collecting?.let { target ->
+        var date by rememberSaveable(target.sale.id) { mutableStateOf(java.time.LocalDate.now(OperationalDate.BOGOTA_ZONE).toString()) }
+        var selected by rememberSaveable(target.sale.id) { mutableStateOf(state.paymentMethods.firstOrNull()?.id) }
+        AlertDialog(onDismissRequest = { collecting = null }, title = { Text("Registrar cobro") },
+            text = { Column {
+                Text("${target.sale.customerName} · ${numbers.format(target.sale.total)} $currency")
+                CalendarField("Fecha del cobro", date, { date = it })
+                FlowRow { state.paymentMethods.forEach { m ->
+                    FilterChip(selected == m.id, { selected = m.id }, { Text(m.name) })
+                } }
+                if (state.paymentMethods.isEmpty()) Text("Activa un medio de pago en Configuración.")
+            } }, confirmButton = { TextButton(enabled = state.paymentMethods.any { it.id == selected },
+                onClick = { selected?.let { onCollect(target.sale, it, date) }; collecting = null }) { Text("Confirmar cobro") } },
+            dismissButton = { TextButton(onClick = { collecting = null }) { Text("Cancelar") } })
+    }
     var saleToVoid by remember { mutableStateOf<ObservedSale?>(null) }
 
     saleToVoid?.let { target ->
         VoidReasonDialog(
             title = "Anular venta",
-            description = "Se anularán la venta y su cobro de ${numbers.format(target.sale.total)} $currency.",
+            description = "Se anulará la venta y cualquier cobro vinculado por un total de ${numbers.format(target.sale.total)} $currency.",
             onDismiss = { saleToVoid = null },
             onConfirm = { reason ->
                 saleToVoid = null
@@ -139,11 +178,17 @@ fun SaleScreen(
                             }
                         }
                     }
-                    items(state.sales, key = { it.sale.id }) { item ->
+                    item { FilterChip(onlyCredit, { onlyCredit = !onlyCredit }, { Text("Por cobrar") }) }
+                    val visible = state.sales.filter { !onlyCredit || (state.balancesAvailable && it.sale.paymentTerms == "credit" &&
+                        it.sale.id !in state.reversedSaleReasons && (state.paidAmountBySaleId[it.sale.id] ?: 0L) < it.sale.total) }
+                    if (onlyCredit && visible.isEmpty() && state.balancesAvailable) item { Text("Sin ventas por cobrar") }
+                    items(visible, key = { it.sale.id }) { item ->
                         val voidReason = state.reversedSaleReasons[item.sale.id]
                         SaleRowCard(
                             observed = item,
                             paidAmount = state.paidAmountBySaleId[item.sale.id] ?: 0L,
+                            pendingCollection = item.sale.id in state.pendingCollections,
+                            balancesAvailable = state.balancesAvailable,
                             paymentMethods = state.paymentMethodsBySaleId[item.sale.id].orEmpty(),
                             currency = currency,
                             numbers = numbers,
@@ -151,7 +196,9 @@ fun SaleScreen(
                             canVoid = state.canVoid && voidReason == null,
                             eligibility = state.saleReversalEligibility[item.sale.id],
                             isVoiding = item.sale.id in state.voidingSaleIds,
-                            onMarkDelivered = { onMarkSaleDelivered(item.sale.id) },
+                            onCollect = { collecting = item },
+                            onCorrect = { correcting = item },
+                            onLegacyDelivery = { onLegacyDelivery(item.sale.id) },
                             onVoidClick = { saleToVoid = item },
                         )
                     }
@@ -193,18 +240,22 @@ fun SaleScreen(
                     }
                     item {
                         SectionPanel("Forma de pago") {
-                            if (state.paymentMethods.isEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(!form.credit, { onCredit(false) }, { Text("De contado") }, enabled = !form.isSubmitting)
+                                FilterChip(form.credit, { onCredit(true) }, { Text("Fiada") }, enabled = !form.isSubmitting)
+                            }
+                            if (!form.credit && state.paymentMethods.isEmpty()) {
                                 Text("Administración debe activar un medio de pago.", color = egglyticsColors.error)
                                 configurePayments?.let { TextButton(onClick = it) { Text("Configurar medios de pago") } }
                             }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!form.credit) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 state.paymentMethods.forEach { option ->
                                     FilterChip(selected = option.id == form.selectedMethodId, enabled = !form.isSubmitting,
                                         onClick = { onPaymentMethodSelect(option.id) }, label = { Text(option.name) })
                                 }
                             }
                             OutlinedTextField(value = form.customerName, onValueChange = onCustomerNameChange,
-                                label = { Text("Comprador (opcional)") }, singleLine = true, enabled = !form.isSubmitting,
+                                label = { Text(if (form.credit) "Cliente del fiado" else "Comprador (opcional)") }, singleLine = true, enabled = !form.isSubmitting,
                                 shape = fieldShape, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(shape = fieldShape, value = form.saleNoteInput, onValueChange = onSaleNoteChange,
                                 label = { Text("Nota de venta (opcional)") }, enabled = !form.isSubmitting,
@@ -223,7 +274,8 @@ fun SaleScreen(
                                 lines.forEach { line ->
                                     Text("${line.classification} · ${line.buckets} × ${numbers.format(line.unitPrice)} = ${numbers.format(line.subtotal)} $currency")
                                 }
-                                if (method != null) Text("Cobro completo por ${method.name} · Entrega pendiente",
+                                if (form.credit) Text("Este importe quedará por cobrar.")
+                                else if (method != null) Text("Cobro completo por ${method.name}",
                                     style = MaterialTheme.typography.bodySmall)
                             }
                         }
@@ -235,7 +287,7 @@ fun SaleScreen(
                         }
                         form.saleError?.let { Text(it, color = egglyticsColors.error) }
                         state.salesError?.let { Text(it, color = egglyticsColors.error) }
-                        Button(onClick = onSubmitSale, enabled = !form.isSubmitting && method != null && total != null,
+                        Button(onClick = onSubmitSale, enabled = !form.isSubmitting && (if (form.credit) form.customerName.isNotBlank() else method != null) && total != null,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = panelShape) {
                             Text(if (form.isSubmitting) "Guardando…" else "Guardar venta")
                         }
@@ -250,6 +302,8 @@ fun SaleScreen(
 private fun SaleRowCard(
     observed: ObservedSale,
     paidAmount: Long,
+    pendingCollection: Boolean,
+    balancesAvailable: Boolean,
     paymentMethods: List<String>,
     numbers: NumberFormat,
     currency: String,
@@ -257,7 +311,9 @@ private fun SaleRowCard(
     canVoid: Boolean,
     eligibility: SaleReversalEligibility?,
     isVoiding: Boolean,
-    onMarkDelivered: () -> Unit,
+    onCollect: () -> Unit,
+    onCorrect: () -> Unit,
+    onLegacyDelivery: () -> Unit,
     onVoidClick: () -> Unit,
 ) {
     val sale = observed.sale
@@ -267,6 +323,7 @@ private fun SaleRowCard(
         else -> "Entregada"
     }
     val paymentText = when {
+        !balancesAvailable -> "Saldo por verificar"
         voidReason != null -> "Cobro anulado"
         paidAmount > 0L -> listOf("Pagado: ${numbers.format(paidAmount)} $currency")
             .plus(paymentMethods).joinToString(" · ")
@@ -290,7 +347,7 @@ private fun SaleRowCard(
                 )
                 Row {
                     Text("Sincronización · ", style = MaterialTheme.typography.bodySmall)
-                    SyncStatusBadge(isPendingWrite = observed.isPendingWrite)
+                    SyncStatusBadge(isPendingWrite = observed.isPendingWrite || pendingCollection)
                 }
             }
             Text("${numbers.format(sale.total)} $currency", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -298,7 +355,16 @@ private fun SaleRowCard(
             sale.lines.forEach { line ->
                 Text("${line.classification.name} · ${numbers.format(line.buckets)} cubetas · ${numbers.format(line.eggs)} huevos")
             }
-            Text("Entrega: $deliveryText", style = MaterialTheme.typography.bodyMedium)
+            val status = when {
+                voidReason != null -> "Anulada"
+                sale.paymentTerms == null -> "Entrega: $deliveryText"
+                !balancesAvailable -> "Consultando cobros"
+                pendingCollection -> "Cobro pendiente de sincronización"
+                sale.paymentTerms == "credit" && paidAmount < sale.total ->
+                    "Fiada · Por cobrar: ${numbers.format(sale.total - paidAmount)} $currency"
+                else -> "Pagada"
+            }
+            Text(status, style = MaterialTheme.typography.bodyMedium)
             Text(
                 text = paymentText,
                 style = MaterialTheme.typography.bodySmall,
@@ -316,15 +382,21 @@ private fun SaleRowCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             } else {
-                if (sale.deliveryStatus == DeliveryStatus.PENDING) {
+                if (balancesAvailable && sale.paymentTerms == "credit" && paidAmount == 0L) {
+                    Button(onClick = onCollect, enabled = !observed.isPendingWrite) { Text("Registrar cobro") }
+                }
+                if (sale.paymentTerms == null && sale.deliveryStatus == DeliveryStatus.PENDING) {
                     OutlinedButton(
-                        onClick = onMarkDelivered,
+                        onClick = onLegacyDelivery,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Marcar entregada")
+                        Text("Completar entrega anterior")
                     }
                 }
-                if (canVoid) {
+                if (balancesAvailable && canVoid && sale.paymentTerms == "cash" && eligibility is SaleReversalEligibility.Allowed) {
+                    TextButton(onClick = onCorrect) { Text("Corregir a fiada") }
+                }
+                if (balancesAvailable && canVoid) {
                     when (eligibility) {
                         is SaleReversalEligibility.Allowed -> {
                             OutlinedButton(

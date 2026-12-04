@@ -28,7 +28,7 @@ enum class AppDestination {
     PROFILE, SETTINGS,
     HOME,
     HARVESTS,
-    SALES,
+    SALES, RECEIVABLES,
     FEED,
     EXPENSES,
     CASH,

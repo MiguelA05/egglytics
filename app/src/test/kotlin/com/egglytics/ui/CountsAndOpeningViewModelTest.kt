@@ -378,6 +378,8 @@ class CountsAndOpeningViewModelTest {
         override fun observeSalePayments(): Flow<Map<String, List<Payment>>> = rawP
         override fun observeAllSalePayments(): Flow<Map<String, List<ObservedSalePayment>>> = p
         override fun createPendingSaleWithFullPayment(request: SaleWithPaymentRequest, onWriteError: (String) -> Unit) = Unit
+        override fun correctToCredit(sale: com.egglytics.domain.model.Sale, customer: String, reason: String, onError: (String) -> Unit) = Unit
+        override fun collectCredit(sale: com.egglytics.domain.model.Sale, method: String, date: String, onError: (String) -> Unit) = Unit
         override fun markDelivered(saleId: String, onWriteError: (String) -> Unit) = Unit
     }
 

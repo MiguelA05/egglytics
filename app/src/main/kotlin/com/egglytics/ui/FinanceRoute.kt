@@ -198,6 +198,7 @@ private fun GeneralReport(headers: List<NotebookMonth>, cutoff: LocalDate, cash:
     val summary = cash.summary
     if (summary != null) {
         BalanceHighlight("Dinero disponible hoy", pesos(summary.totalCashBalance))
+        FinanceLine("Ventas pendientes de cobro hoy", pesos(summary.receivable))
         if (summary.balancesByMethod.isEmpty()) FinanceNotice("Aún no hay medios de pago registrados.")
         val missing = summary.balancesByMethod.filterNot { it.hasBase }
         if (missing.isNotEmpty()) FinanceNotice("Saldo calculado desde cero para " +

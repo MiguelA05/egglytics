@@ -98,6 +98,31 @@ class SaleViewModelTest {
     }
 
     @Test
+    fun `credit sale requires customer and records no payment even without configured methods`() = runTest {
+        val repo = FakeSaleRepository()
+        val vm = SaleViewModel(repo, FakePaymentMethodRepository(emptyList()),
+            FakeReversalRepository(), ValidateSaleReversalUseCase(), fixedClock)
+        vm.syncSession(authSession)
+        val observer = launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+        val prices = mapOf(EggClassification.AA to ActivePriceResult.Found(activeAaPrice))
+        vm.selectCredit(true)
+        vm.onSaleBucketsChange("2")
+        vm.submitSale(authSession, prices)
+        advanceUntilIdle()
+        assertTrue(repo.createdSaleIds.isEmpty())
+        assertNotNull(vm.uiState.value.form.saleError)
+        vm.onCustomerNameChange(" Ana ")
+        vm.submitSale(authSession, prices, saleId = "fiado")
+        advanceUntilIdle()
+        assertEquals("Ana", vm.uiState.value.sales.single().sale.customerName)
+        assertEquals("credit", vm.uiState.value.sales.single().sale.paymentTerms)
+        assertEquals(0L, vm.uiState.value.paidAmountBySaleId["fiado"])
+        assertFalse(vm.uiState.value.form.credit)
+        observer.cancel()
+    }
+
+    @Test
     fun `local enqueue unlocks form while offline pending, prevents double-tap, and delivers`() = runTest {
         val repo = FakeSaleRepository(emitLocallyImmediately = false)
         val methodRepo = FakePaymentMethodRepository(listOf(cashMethod, nequiMethod))
@@ -142,7 +167,7 @@ class SaleViewModelTest {
         assertEquals("", vm.uiState.value.form.saleBucketsInput)
         val created = vm.uiState.value.sales.first()
         assertTrue(created.isPendingWrite)
-        assertEquals(DeliveryStatus.PENDING, created.sale.deliveryStatus)
+        assertEquals(DeliveryStatus.DELIVERED, created.sale.deliveryStatus)
         assertEquals(2, created.sale.lines.size)
         assertEquals("Tienda Rosa", created.sale.customerName)
         assertEquals(53000L, created.sale.total)
@@ -271,7 +296,7 @@ class SaleViewModelTest {
     }
 
     @Test
-    fun `delivered sale is blocked from voiding without creating reversals`() = runTest {
+    fun `legacy delivered sale is blocked from voiding without creating reversals`() = runTest {
         val repo = FakeSaleRepository()
         val methodRepo = FakePaymentMethodRepository(listOf(cashMethod))
         val reversalRepo = FakeReversalRepository()
@@ -296,7 +321,7 @@ class SaleViewModelTest {
         vm.onSaleBucketsChange("2")
         vm.submitSale(adminSession, activePrices, saleId = "s_deliv", paymentId = "p_deliv")
         repo.markConfirmed("s_deliv")
-        vm.markSaleDelivered("s_deliv")
+        repo.restoreLegacySale("s_deliv")
         advanceUntilIdle()
 
         val observedDelivered = vm.uiState.value.sales.first()
@@ -353,9 +378,9 @@ class SaleViewModelTest {
         fun emitLatestLocally(isPendingWrite: Boolean) {
             val req = lastRequest ?: return
             val sale = req.sale
-            val payment = Payment.forFullSalePayment(req.paymentId, sale, req.methodId)
+            val payments = if (sale.paymentTerms == "credit") emptyList() else listOf(Payment.forFullSalePayment(req.paymentId, sale, req.methodId))
             salesFlow.value = listOf(ObservedSale(sale = sale, isPendingWrite = isPendingWrite)) + salesFlow.value
-            paymentsFlow.value = paymentsFlow.value + (sale.id to listOf(payment))
+            paymentsFlow.value = paymentsFlow.value + (sale.id to payments)
             lastRequest = null
         }
 
@@ -365,12 +390,20 @@ class SaleViewModelTest {
             errorHandlers[saleId]?.invoke(message)
         }
 
+        fun restoreLegacySale(id: String) {
+            salesFlow.value = salesFlow.value.map {
+                if (it.sale.id == id) it.copy(sale = it.sale.copy(paymentTerms = null)) else it
+            }
+        }
+
         fun markConfirmed(saleId: String) {
             salesFlow.value = salesFlow.value.map {
                 if (it.sale.id == saleId) it.copy(isPendingWrite = false) else it
             }
         }
 
+        override fun correctToCredit(sale: com.egglytics.domain.model.Sale, customer: String, reason: String, onError: (String) -> Unit) = Unit
+        override fun collectCredit(sale: com.egglytics.domain.model.Sale, method: String, date: String, onError: (String) -> Unit) = Unit
         override fun markDelivered(saleId: String, onWriteError: (String) -> Unit) {
             salesFlow.value = salesFlow.value.map { observed ->
                 if (observed.sale.id == saleId) {

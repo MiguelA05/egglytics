@@ -82,6 +82,7 @@ data class Sale(
     val deliveredBy: String? = null,
     val note: String? = null,
     val customerName: String? = null,
+    val paymentTerms: String? = null,
 ) {
     init {
         require(lines.isNotEmpty()) { "La venta debe tener al menos una línea" }

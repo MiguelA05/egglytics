@@ -212,7 +212,9 @@ class HomeViewModelTest {
                 onWriteError: (String) -> Unit,
             ) = Unit
 
-            override fun markDelivered(saleId: String, onWriteError: (String) -> Unit) = Unit
+            override fun correctToCredit(sale: com.egglytics.domain.model.Sale, customer: String, reason: String, onError: (String) -> Unit) = Unit
+        override fun collectCredit(sale: com.egglytics.domain.model.Sale, method: String, date: String, onError: (String) -> Unit) = Unit
+        override fun markDelivered(saleId: String, onWriteError: (String) -> Unit) = Unit
         }
 
         val receiptStore = FakeSubmissionReceiptStore()
@@ -314,6 +316,8 @@ class HomeViewModelTest {
             onWriteError: (String) -> Unit,
         ) = Unit
 
+        override fun correctToCredit(sale: com.egglytics.domain.model.Sale, customer: String, reason: String, onError: (String) -> Unit) = Unit
+        override fun collectCredit(sale: com.egglytics.domain.model.Sale, method: String, date: String, onError: (String) -> Unit) = Unit
         override fun markDelivered(saleId: String, onWriteError: (String) -> Unit) = Unit
     }
 
